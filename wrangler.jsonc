@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "lore-kernel-mcp",
+  "name": "lore-mcp",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-09",
   "workers_dev": true,
