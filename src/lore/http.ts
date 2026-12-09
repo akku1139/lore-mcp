@@ -17,7 +17,7 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
         "User-Agent": USER_AGENT
       },
       signal: controller.signal,
-      redirect: "error"
+      redirect: "follow"
     });
     return { response, cleanup: () => clearTimeout(timeout) };
   } catch (error) {
