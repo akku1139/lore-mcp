@@ -26,6 +26,7 @@ export default {
       return handler(request, env, ctx);
     }
 
+    /*
     const configuredToken = env.MCP_AUTH_TOKEN;
     if (!configuredToken) {
       return new Response("MCP_AUTH_TOKEN secret is not configured", { status: 503 });
@@ -36,6 +37,7 @@ export default {
         headers: { "WWW-Authenticate": "Bearer" }
       });
     }
+    */
 
     return handler(request, env, ctx);
   }
