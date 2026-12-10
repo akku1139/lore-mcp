@@ -46,9 +46,14 @@ status, body = probe("search (atom)", search_url, "application/atom+xml, applica
 # 2. take a real message link out of the feed, then fetch raw and t.mbox.gz for it
 link = None
 if status == 200:
-    m = re.search(rb'<link[^>]+href="(https://lore\.kernel\.org/all/[^"]+)"', body)
-    if m:
-        link = m.group(1).decode()
+    # take the first <link href> inside an <entry>, skipping the feed's own query links
+    for entry in re.findall(rb"<entry>(.*?)</entry>", body, re.S):
+        for href in re.findall(rb'<link[^>]+href="(https://lore\.kernel\.org/all/[^"]+)"', entry):
+            if b"?" not in href:
+                link = href.decode()
+                break
+        if link:
+            break
 notes.append(f"feed message link: {link}")
 
 if link:
