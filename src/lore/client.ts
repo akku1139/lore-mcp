@@ -20,7 +20,7 @@ export async function searchLore(input: {
   const url = new URL(`/${list}/`, LORE_ORIGIN);
   url.searchParams.set("x", "A");
   url.searchParams.set("q", query);
-  url.searchParams.set("n", String(input.limit));
+  url.searchParams.set("l", String(input.limit));
   url.searchParams.set("o", String(input.offset));
 
   const upstream = await fetchLoreResponse(url, "application/atom+xml, application/xml;q=0.9, */*;q=0.1");
