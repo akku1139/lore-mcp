@@ -1,6 +1,6 @@
 import { LORE_ORIGIN, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES, MAX_QUERY_LENGTH, MAX_RAW_BYTES } from "./limits";
 import { parseAtomFeed } from "./atom";
-import { checkedResponseBytes, fetchLoreResponse, readStreamWithLimit } from "./http";
+import { assertNotHtml, checkedResponseBytes, fetchLoreResponse, readStreamWithLimit, upstreamStatusError } from "./http";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
 import type { LoreSearchResult } from "./types";
 import { LoreError } from "./types";
@@ -68,10 +68,9 @@ export async function fetchThreadMbox(messageIdInput: string): Promise<{
   try {
     if (!response.ok) {
       try { await response.body?.cancel(); } catch { /* best-effort cancellation */ }
-      if (response.status === 404) throw new LoreError("lore thread: not found (HTTP 404)");
-      if (response.status === 429) throw new LoreError("lore thread: upstream rate limit (HTTP 429)");
-      throw new LoreError(`lore thread: upstream returned HTTP ${response.status}`);
+      throw upstreamStatusError("lore thread", response.status);
     }
+    assertNotHtml(response, "lore thread");
     if (!response.body) throw new LoreError("lore thread: response body is empty");
 
     const contentLength = Number(response.headers.get("content-length"));
@@ -93,7 +92,9 @@ export async function fetchThreadMbox(messageIdInput: string): Promise<{
 
     let decompressed: ReadableStream<Uint8Array>;
     try {
-      decompressed = boundedCompressed.pipeThrough(new DecompressionStream("gzip"));
+      decompressed = boundedCompressed.pipeThrough(
+        new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>
+      );
     } catch (error) {
       throw new LoreError("lore thread: invalid gzip stream", { cause: error });
     }
