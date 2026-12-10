@@ -16,9 +16,14 @@ export default {
     env: Env,
     ctx: Parameters<StatelessMcpHandler>[2]
   ): Promise<Response> {
-    const url = new URL(request.url);
-    if (url.pathname !== "/mcp") {
+    const incoming = new URL(request.url);
+    // Workers serve /mcp. Vercel routes /api/mcp to this same entrypoint (see wrangler.jsonc main),
+    // so normalize that path to the path the handler is mounted at.
+    if (incoming.pathname !== "/mcp" && incoming.pathname !== "/api/mcp") {
       return new Response("Not Found", { status: 404 });
+    }
+    if (incoming.pathname === "/api/mcp") {
+      request = new Request(new URL("/mcp", incoming), request);
     }
 
     // CORS preflights do not carry Authorization; the MCP handler validates Origin/Host.
