@@ -41,13 +41,17 @@ export function parseSubject(subject: string | null): SubjectInfo {
     .replace(/^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i, "")
     .replace(/\s+/g, " ")
     .trim();
-  const tagged = patchBracket === null ? null : /\bv(\d+)\b/i.exec(patchBracket);
+  // Best effort over real tag orders: "[PATCH RFC RESEND bluetooth-next v24 105/120]",
+  // "[PATCH RESEND net-next v15 14/15]". The version is a standalone vN (so "v6.12" in a branch name
+  // is not a version), and the patch position is the last n/m in the tag.
+  const tagged = patchBracket === null ? null : /(?:^|\s)v(\d+)(?=\s|$)/i.exec(patchBracket);
   const versionTag = tagged ? Number(tagged[1]) : null;
   if (patchBracket === null || isReply) {
     return { clean, isPatch: false, isReply, isCover: false, version: null, index: null, total: null, versionTag };
   }
   const version = tagged;
-  const position = /(\d+)\s*\/\s*(\d+)/.exec(patchBracket);
+  const positions = [...(patchBracket ?? "").matchAll(/(?:^|\s)(\d+)\s*\/\s*(\d+)(?=\s|$)/g)];
+  const position = positions.length > 0 ? positions[positions.length - 1]! : null;
   const index = position ? Number(position[1]) : null;
   return {
     clean,

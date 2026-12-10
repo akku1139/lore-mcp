@@ -94,3 +94,22 @@ describe("edge cases from real threads", () => {
     expect(r.applied_list[0]!.branch).toBe("for-next");
   });
 });
+
+describe("real-world subject tag orders", () => {
+  it("reads version and position from [PATCH RFC RESEND bluetooth-next v24 105/120]", () => {
+    expect(parseSubject("[PATCH RFC RESEND bluetooth-next v24 105/120] Bluetooth: x")).toMatchObject({
+      isPatch: true, version: 24, index: 105, total: 120, versionTag: 24
+    });
+  });
+  it("reads [PATCH RESEND net-next v15 14/15]", () => {
+    expect(parseSubject("[PATCH RESEND net-next v15 14/15] net: y")).toMatchObject({ version: 15, index: 14, total: 15 });
+  });
+  it("copes with a flood of flags: [PATCH DO NOT MERGE RFC RFT RESEND drm-misc-next v32 100/100]", () => {
+    expect(parseSubject("[PATCH DO NOT MERGE RFC RFT RESEND drm-misc-next v32 100/100] drm: z")).toMatchObject({
+      isPatch: true, version: 32, index: 100, total: 100
+    });
+  });
+  it("does not read a version out of a branch name like v6.12", () => {
+    expect(parseSubject("[PATCH net-next v6.12 2/3] net: q")).toMatchObject({ version: 1, index: 2, total: 3 });
+  });
+});

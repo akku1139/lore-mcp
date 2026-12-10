@@ -278,6 +278,36 @@ if not r["error"]:
 else:
     check("13 CCF branch", False, f"error={r.get('kind')}")
 
+# 14: large real thread (RDMA page size, ~11.2 MiB message, 21 messages)
+BIG = "20261202032044.1705331-1-ericcurtin17@gmail.com"
+r = call("lore_get_message", {"message_id": BIG, "include_raw": False})
+check("14 large message (~11.2 MiB) is fetched and parsed",
+      not r["error"] and len(r["data"]["body"]) > 1000,
+      f"error={r.get('kind')} body_chars={len(r.get('data', {}).get('body', ''))}")
+
+ids, cursor, pages = [], None, []
+for _ in range(10):
+    args = {"message_id": BIG, "limit": 10, "body_mode": "headers"}
+    if cursor:
+        args["cursor"] = cursor
+    r = call("lore_get_thread", args)
+    if r["error"]:
+        break
+    d = r["data"]
+    pages.append((d["offset"], d["returned_count"], d["total_count"]))
+    ids += [m["message_id"] for m in d["messages"]]
+    cursor = d["next_cursor"]
+    if not d["has_more"]:
+        break
+check("14 large thread: 21 messages, paged without loss or duplicates",
+      len(ids) == 21 and len(set(ids)) == 21 and pages and pages[0][2] == 21,
+      f"pages={pages} unique={len(set(ids))}")
+
+r = call("lore_get_patch_series", {"message_id": BIG})
+check("14 large thread: cover letter gives a complete 5-patch series",
+      not r["error"] and r["data"]["total"] == 5 and len(r["data"]["patches"]) == 5,
+      f"error={r.get('kind')} total={r.get('data', {}).get('total')} patches={len(r.get('data', {}).get('patches', []))}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")
