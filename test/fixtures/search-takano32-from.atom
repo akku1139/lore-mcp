@@ -1,0 +1,550 @@
+<?xml version="1.0" encoding="us-ascii"?>
+<feed
+xmlns="http://www.w3.org/2005/Atom"
+xmlns:thr="http://purl.org/syndication/thread/1.0"><title>f:takano32@gmail.com - search results</title><link
+rel="alternate"
+type="text/html"
+href="https://lore.kernel.org/linux-arm-kernel/?q=f:takano32@gmail.com&amp;l=5"/><link
+rel="self"
+href="https://lore.kernel.org/linux-arm-kernel/?q=f:takano32@gmail.com&amp;l=5&amp;x=A"/><id>urn:uuid:5fc75047-6e9f-d2b9-16ab-597dba64afbf</id><updated>2026-12-10T06:13:02Z</updated><entry><author><name>TAKANO Mitsuhiro</name><email>takano32@gmail.com</email></author><title>Re: [PATCH] usb: gadget: aspeed_udc: validate pointers before dereferencing in ast_udc_ep_enable()</title><updated>2026-12-06T00:56:20Z</updated><link
+href="https://lore.kernel.org/linux-arm-kernel/179651856449.2285.12959616748149535994@gmail.com/"/><id>urn:uuid:2a04f843-d619-4e50-80c3-ebcb7b4b8f35</id><thr:in-reply-to
+ref="urn:uuid:393d9d94-2815-5539-a174-98cc5f080d93"
+href="https://lore.kernel.org/linux-arm-kernel/20261203072647.3026031-1-joe_wang@aspeedtech.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">Hi Joe,
+
+Thanks for checking and explaining the usb_ep_enable() guarantee in
+udc/core.c. That makes sense -- please drop this patch.
+
+Thanks,
+Mitsuhiro
+
+</pre></div></content></entry><entry><author><name>TAKANO Mitsuhiro via B4 Relay</name><email>devnull+takano32.gmail.com@kernel.org</email></author><title>[PATCH] usb: gadget: aspeed_udc: validate pointers before dereferencing in ast_udc_ep_enable()</title><updated>2026-11-28T22:21:15Z</updated><link
+href="https://lore.kernel.org/linux-arm-kernel/20261128-b4-aspeed-udc-ep-enable-null-v1-1-26e41e0cd96b@gmail.com/"/><id>urn:uuid:7bc411d0-08a8-6b75-07ac-74a5cfe15033</id><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">From: TAKANO Mitsuhiro &lt;takano32@gmail.com&gt;
+
+In ast_udc_ep_enable(), desc and ep are dereferenced in local variable
+initializers (usb_endpoint_maxp(desc), ep-&gt;udc, and usb_endpoint_num(desc))
+before checking whether _ep or desc is NULL. In addition, the error path
+calls EP_DBG(ep, ...), which dereferences ep-&gt;udc and ep-&gt;ep.name when
+AST_EP_DEBUG is enabled.
+
+Check _ep and desc for NULL first, then derive ep, udc, maxpacket, and
+epnum. Since _ep is already verified non-NULL, the redundant !ep check
+after container_of() is also removed.
+
+Fixes: 055276c13205 (&#34;usb: gadget: add Aspeed ast2600 udc driver&#34;)
+Signed-off-by: TAKANO Mitsuhiro &lt;takano32@gmail.com&gt;
+---
+Verification: compile-tested on x86_64 with CONFIG_COMPILE_TEST=y and
+CONFIG_USB_ASPEED_UDC=m (make W=1 drivers/usb/gadget/udc/aspeed_udc.o;
+0 warnings) and checked with scripts/checkpatch.pl --strict. Checked
+against linux-next (next-20261127) and lore.kernel.org for duplicates.
+Not runtime-tested on Aspeed hardware.
+
+The change and the changelog text were produced with an AI coding
+assistant (Gemini) working from the tree; I reviewed the diff and the
+reasoning, and I am responsible for the submission.
+---
+ drivers/usb/gadget/udc/aspeed_udc.c | 18 +++++++++++++-----
+ 1 file <a href="https://lore.kernel.org/linux-arm-kernel/20261128-b4-aspeed-udc-ep-enable-null-v1-1-26e41e0cd96b@gmail.com/#related">changed</a>, 13 insertions(+), 5 deletions(-)
+
+<span
+class="head">diff --git a/drivers/usb/gadget/udc/aspeed_udc.c b/drivers/usb/gadget/udc/aspeed_udc.c
+index 10214232c..38817d99c 100644
+--- a/drivers/usb/gadget/udc/aspeed_udc.c
++++ b/drivers/usb/gadget/udc/aspeed_udc.c
+</span><span
+class="hunk">@@ -341,16 +341,24 @@ static void ast_udc_stop_activity(struct ast_udc_dev *udc)
+</span> static int ast_udc_ep_enable(struct usb_ep *_ep,
+ 			     const struct usb_endpoint_descriptor *desc)
+ {
+<span
+class="del">-	u16 maxpacket = usb_endpoint_maxp(desc);
+-	struct ast_udc_ep *ep = to_ast_ep(_ep);
+-	struct ast_udc_dev *udc = ep-&gt;udc;
+-	u8 epnum = usb_endpoint_num(desc);
+</span><span
+class="add">+	struct ast_udc_ep *ep;
++	struct ast_udc_dev *udc;
+</span> 	unsigned long flags;
+ 	u32 ep_conf = 0;
+<span
+class="add">+	u16 maxpacket;
++	u8 epnum;
+</span> 	u8 dir_in;
+ 	u8 type;
+ 
+<span
+class="del">-	if (!_ep || !ep || !desc || desc-&gt;bDescriptorType != USB_DT_ENDPOINT ||
+</span><span
+class="add">+	if (!_ep || !desc)
++		return -EINVAL;
++
++	ep = to_ast_ep(_ep);
++	udc = ep-&gt;udc;
++	maxpacket = usb_endpoint_maxp(desc);
++	epnum = usb_endpoint_num(desc);
++
++	if (desc-&gt;bDescriptorType != USB_DT_ENDPOINT ||
+</span> 	    maxpacket == 0 || maxpacket &gt; ep-&gt;ep.maxpacket) {
+ 		EP_DBG(ep, &#34;Failed, invalid EP enable param\n&#34;);
+ 		return -EINVAL;
+
+<span
+class="del">---
+</span>base-commit: f93eb7cfc4bfa5d46340f360873726e3e77f2365
+change-id: 20261128-b4-aspeed-udc-ep-enable-null-76fee6aa38e4
+
+Best regards,
+<span
+class="del">--  
+</span>TAKANO Mitsuhiro &lt;takano32@gmail.com&gt;
+
+
+
+</pre></div></content></entry><entry><author><name>TAKANO Mitsuhiro</name><email>takano32@gmail.com</email></author><title>[PATCH v4] arm64: perf: Drop the example the userspace counter section points at</title><updated>2026-11-25T11:10:23Z</updated><link
+href="https://lore.kernel.org/linux-arm-kernel/20261125100357.1937729-1-takano32@gmail.com/"/><id>urn:uuid:4ce262fb-653d-0e2e-c81c-5a29eb6e1a4a</id><thr:in-reply-to
+ref="urn:uuid:8abe7420-8c41-9ff7-d4e9-aeef6d269a16"
+href="https://lore.kernel.org/linux-arm-kernel/20261111034432.2020955-1-takano32@gmail.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">Documentation/arch/arm64/perf.rst points at
+tools/perf/arch/arm64/tests/user-events.c, in the text and in the link
+target, but that file is not in the tree and no commit in the history
+leading to this base has added one.
+
+The section already describes how to use the libperf helpers and points at
+tools/lib/perf/tests/test-evsel.c as the example, so the sentence that
+sends the reader elsewhere is redundant.  Remove it and the link target
+rather than pointing at another test, and give the commands to build and
+run that example in the How-to section, next to the reference it belongs
+to.
+
+The edit and this changelog were written with the help of an LLM
+assistant (Hermes Agent).  I reviewed the diff and the reasoning, and I
+am responsible for the submission.
+
+Fixes: aa1005d15d2a (&#34;Documentation: arm64: Document PMU counters access from userspace&#34;)
+Reviewed-by: James Clark &lt;james.clark@linaro.org&gt;
+Signed-off-by: TAKANO Mitsuhiro &lt;takano32@gmail.com&gt;
+---
+v2: drop the reference instead of pointing it at another file, and give
+    the libperf build and run commands in the How-to section.  The
+    perf test -v user step is not moved; it is gone.
+v3: drop the v1 review history so the commit log is the change alone.  The
+    missing file is stated once.  Raised by Sashiko:
+    <a
+href="https://lore.kernel.org/all/sashiko-outbox-208137@kernel.org/">https://lore.kernel.org/all/sashiko-outbox-208137@kernel.org/</a>
+v4: rebased onto v7.4-rc4, with the Fixes tag and the note about the tool
+    that wrote this changelog back.  The diff is unchanged from v3:
+    <a
+href="https://lore.kernel.org/all/20261111034432.2020955-1-takano32@gmail.com/">https://lore.kernel.org/all/20261111034432.2020955-1-takano32@gmail.com/</a>
+    v2 and v3 did not go to linux-arm-kernel; v1 did, and James Clark
+    answered it there.
+
+ Documentation/arch/arm64/perf.rst | 17 ++++++-----------
+ 1 file <a href="https://lore.kernel.org/linux-arm-kernel/20261125100357.1937729-1-takano32@gmail.com/#related">changed</a>, 6 insertions(+), 11 deletions(-)
+
+<span
+class="head">diff --git a/Documentation/arch/arm64/perf.rst b/Documentation/arch/arm64/perf.rst
+index 997fd716b82f..5b9cc2aeb642 100644
+--- a/Documentation/arch/arm64/perf.rst
++++ b/Documentation/arch/arm64/perf.rst
+</span><span
+class="hunk">@@ -131,7 +131,12 @@ changed.
+</span> 
+ The userspace access is supported in libperf using the perf_evsel__mmap()
+ and perf_evsel__read() functions. See `tools/lib/perf/tests/test-evsel.c`_ for
+<span
+class="del">-an example.
+</span><span
+class="add">+an example, which can be built and run from the source tree:
++
++.. code-block:: sh
++
++  make -C tools/lib/perf make-tests
++  tools/lib/perf/tests-static
+</span> 
+ About heterogeneous systems
+ ---------------------------
+<span
+class="hunk">@@ -140,14 +145,6 @@ only be enabled when the tasks are pinned to a homogeneous subset of cores and
+</span> the corresponding PMU instance is opened by specifying the &#39;type&#39; attribute.
+ The use of generic event types is not supported in this case.
+ 
+<span
+class="del">-Have a look at `tools/perf/arch/arm64/tests/user-events.c`_ for an example. It
+-can be run using the perf tool to check that the access to the registers works
+-correctly from userspace:
+-
+-.. code-block:: sh
+-
+-  perf test -v user
+-
+</span> About chained events and counter sizes
+ --------------------------------------
+ The user can request either a 32-bit (config1:0 == 0) or 64-bit (config1:0 == 1)
+<span
+class="hunk">@@ -160,8 +157,6 @@ userspace must treat the upper 32-bits read from the counter as UNKNOWN. The
+</span> and should be used to mask the upper bits as needed.
+ 
+ .. Links
+<span
+class="del">-.. _tools/perf/arch/arm64/tests/user-events.c:
+-   <a
+href="https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/tools/perf/arch/arm64/tests/user-events.c">https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/tools/perf/arch/arm64/tests/user-events.c</a>
+</span> .. _tools/lib/perf/tests/test-evsel.c:
+    <a
+href="https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/tools/lib/perf/tests/test-evsel.c">https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/tools/lib/perf/tests/test-evsel.c</a>
+ 
+
+base-commit: b6a9fa34ce4187cb69d3c588a4bbffc31ce5db8f
+-- 
+2.53.0
+
+
+</pre></div></content></entry><entry><author><name>TAKANO Mitsuhiro</name><email>takano32@gmail.com</email></author><title>[PATCH v13 2/2] perf jevents: Fail the build on a key the tables may not carry</title><updated>2026-11-25T04:57:14Z</updated><link
+href="https://lore.kernel.org/linux-arm-kernel/20261125040016.1675748-3-takano32@gmail.com/"/><id>urn:uuid:ead666b0-1dfb-5ae3-0d92-ee9453d7ec98</id><thr:in-reply-to
+ref="urn:uuid:15325677-3062-fcda-92f2-3bb792ad48ad"
+href="https://lore.kernel.org/linux-arm-kernel/20261125040016.1675748-1-takano32@gmail.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">jevents.py takes the fields it wants out of each JSON object by name and
+ignores the rest, so a key that is spelled differently is dropped without
+a word and the object is built without whatever that field held.
+
+Compare the keys of each object with _valid_keys, the keys a table may
+carry, and fail on anything else.  The generator already names the file it
+was reading and the exception names the keys it did not expect, so the
+build stops with a message that says where to look.
+
+A shell test, jevents_bad_key.sh, puts a key the tables may not carry
+into a table and checks that the generator fails and names the file and
+the key.
+
+Written with Hermes Agent, an LLM assistant; the author reviewed it and
+ran the generator on every arch directory, with and without a key the
+tables may not carry.
+
+Reviewed-by: James Clark &lt;james.clark@linaro.org&gt;
+Signed-off-by: TAKANO Mitsuhiro &lt;takano32@gmail.com&gt;
+---
+ tools/perf/pmu-events/jevents.py          | 24 +++++++++++
+ tools/perf/tests/shell/jevents_bad_key.sh | 52 +++++++++++++++++++++++
+ 2 files <a href="https://lore.kernel.org/linux-arm-kernel/20261125040016.1675748-3-takano32@gmail.com/#related">changed</a>, 76 insertions(+)
+ create mode 100755 tools/perf/tests/shell/jevents_bad_key.sh
+
+<span
+class="head">diff --git a/tools/perf/pmu-events/jevents.py b/tools/perf/pmu-events/jevents.py
+index 080e04b51b8c..1baeae76349f 100755
+--- a/tools/perf/pmu-events/jevents.py
++++ b/tools/perf/pmu-events/jevents.py
+</span><span
+class="hunk">@@ -63,6 +63,27 @@ _json_metric_attributes = [
+</span> # Attributes that are bools or enum int values, encoded as &#39;0&#39;, &#39;1&#39;,...
+ _json_enum_attributes = [&#39;aggr_mode&#39;, &#39;deprecated&#39;, &#39;event_grouping&#39;, &#39;perpkg&#39;,
+                          &#39;default_show_events&#39;]
+<span
+class="add">+# Keys a table under arch/ may carry.  jevents.py takes the fields it wants by
++# name and drops the rest without a word, so a key that is spelled differently
++# is only visible as a field that went missing; a table carrying anything else
++# is an error.  The list holds the keys jevents.py reads, plus the ones the
++# tables carry and it does not read: Counter, CountersNumFixed and
++# CountersNumGeneric (read by nothing) and Experimental (read by metric.py).
++_valid_keys: Set[str] = {
++    &#39;AggregationMode&#39;, &#39;AnyThread&#39;, &#39;ArchStdEvent&#39;, &#39;BriefDescription&#39;,
++    &#39;Compat&#39;, &#39;ConfigCode&#39;, &#39;Counter&#39;, &#39;CounterMask&#39;,
++    &#39;CountersNumFixed&#39;, &#39;CountersNumGeneric&#39;, &#39;Data_LA&#39;, &#39;DefaultMetricgroupName&#39;,
++    &#39;DefaultShowEvents&#39;, &#39;Deprecated&#39;, &#39;EdgeDetect&#39;, &#39;EnAllCores&#39;,
++    &#39;EnAllSlices&#39;, &#39;Errata&#39;, &#39;EventCode&#39;, &#39;EventidCode&#39;,
++    &#39;EventName&#39;, &#39;Experimental&#39;, &#39;ExtSel&#39;, &#39;FCMask&#39;,
++    &#39;Filter&#39;, &#39;Invert&#39;, &#39;LegacyCacheCode&#39;, &#39;LegacyConfigCode&#39;,
++    &#39;MetricConstraint&#39;, &#39;MetricExpr&#39;, &#39;MetricGroup&#39;, &#39;MetricgroupNoGroup&#39;,
++    &#39;MetricName&#39;, &#39;MetricThreshold&#39;, &#39;MSRIndex&#39;, &#39;MSRValue&#39;,
++    &#39;NodeType&#39;, &#39;PEBS&#39;, &#39;PerPkg&#39;, &#39;PortMask&#39;,
++    &#39;PublicDescription&#39;, &#39;RdWrMask&#39;, &#39;RetirementLatencyMax&#39;, &#39;RetirementLatencyMean&#39;,
++    &#39;RetirementLatencyMin&#39;, &#39;SampleAfterValue&#39;, &#39;ScaleUnit&#39;, &#39;SliceId&#39;,
++    &#39;ThreadMask&#39;, &#39;UMask&#39;, &#39;Unit&#39;,
++}
+</span> 
+ def file_name_to_table_name(prefix: str, parents: Sequence[str],
+                             dirname: str) -&gt; str:
+<span
+class="hunk">@@ -196,6 +217,9 @@ class JsonEvent:
+</span>   def __init__(self, jd: dict):
+     &#34;&#34;&#34;Constructor passed the dictionary of parsed json values.&#34;&#34;&#34;
+ 
+<span
+class="add">+    if extra := set(jd) - _valid_keys:
++      raise ValueError(f&#39;Unknown keys: {sorted(extra)}&#39;)
++
+</span>     def llx(x: int) -&gt; str:
+       &#34;&#34;&#34;Convert an int to a string similar to a printf modifier of %#llx.&#34;&#34;&#34;
+       return str(x) if x &gt;= 0 and x &lt; 10 else hex(x)
+<span
+class="head">diff --git a/tools/perf/tests/shell/jevents_bad_key.sh b/tools/perf/tests/shell/jevents_bad_key.sh
+new file mode 100755
+index 000000000000..6084205b5f4d
+--- /dev/null
++++ b/tools/perf/tests/shell/jevents_bad_key.sh
+</span><span
+class="hunk">@@ -0,0 +1,52 @@
+</span><span
+class="add">+#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0
++# Check jevents.py reports unknown keys as errors (no_mlock)
++#
++# A key that is spelled differently is dropped without a word, so jevents.py
++# compares the keys of each object in a table against the keys a table may
++# carry and fails on anything else.
++
++jevents=$(dirname &#34;$0&#34;)/../../pmu-events/jevents.py
++python=${PYTHON:-python3}
++
++# An installed perf has the test but not the generator, and a python that is
++# not there or too old to run it is a skip, not a failure of the check.
++[ -r &#34;${jevents}&#34; ] || exit 2
++[ &#34;$(&#34;${python}&#34; -c &#39;import sys; print(sys.version_info &gt;= (3, 9))&#39; 2&gt;/dev/null)&#34; = True ] \
++  || exit 2
++
++tmp=$(mktemp -d) || exit 2
++trap &#39;rm -rf &#34;${tmp}&#34;&#39; EXIT HUP INT TERM
++tables=&#34;${tmp}/arch/x86/model&#34;
++mkdir -p &#34;${tables}&#34; &#34;${tmp}/arch/common&#34;
++printf &#39;[]\n&#39; &gt; &#34;${tmp}/arch/common/empty.json&#34;
++printf &#39;Family-model,Version,Filename,EventType\nGenuineIntel-6-97,v1.0,model,core\n&#39; \
++  &gt; &#34;${tmp}/arch/x86/mapfile.csv&#34;
++printf &#39;[{&#34;EventName&#34;: &#34;a&#34;, &#34;NotAKey&#34;: &#34;x&#34;}]\n&#39; &gt; &#34;${tables}/events.json&#34;
++
++if &#34;${python}&#34; -B &#34;${jevents}&#34; x86 all &#34;${tmp}/arch&#34; \
++    &#34;${tmp}/pmu-events.c&#34; &#34;${tmp}/pmu-events-string.c&#34; \
++    &gt; &#34;${tmp}/out&#34; 2&gt; &#34;${tmp}/err&#34;; then
++  echo &#34;jevents.py accepted a key it does not read&#34; &gt;&#38;2
++  exit 1
++fi
++
++# The generator says which file it was reading, and the exception says which
++# key it did not expect.
++grep -qF -- &#34;Exception processing&#34; &#34;${tmp}/out&#34; || {
++  echo &#34;jevents.py failed without naming the file&#34; &gt;&#38;2
++  cat &#34;${tmp}/out&#34; &#34;${tmp}/err&#34; &gt;&#38;2
++  exit 1
++}
++grep -qF -- &#34;${tables}/events.json&#34; &#34;${tmp}/out&#34; || {
++  echo &#34;jevents.py failed without naming the path&#34; &gt;&#38;2
++  cat &#34;${tmp}/out&#34; &#34;${tmp}/err&#34; &gt;&#38;2
++  exit 1
++}
++grep -qF -- &#34;NotAKey&#34; &#34;${tmp}/err&#34; || {
++  echo &#34;jevents.py failed without naming the key&#34; &gt;&#38;2
++  cat &#34;${tmp}/out&#34; &#34;${tmp}/err&#34; &gt;&#38;2
++  exit 1
++}
++
++exit 0
+</span>-- 
+2.53.0
+
+
+</pre></div></content></entry><entry><author><name>TAKANO Mitsuhiro</name><email>takano32@gmail.com</email></author><title>[PATCH v13 1/2] perf vendor events arm64 AmpereOneX: Fix misspelled PublicDescription keys</title><updated>2026-11-25T04:00:59Z</updated><link
+href="https://lore.kernel.org/linux-arm-kernel/20261125040016.1675748-2-takano32@gmail.com/"/><id>urn:uuid:506c2e1f-ed67-d168-949b-e909b30252b5</id><thr:in-reply-to
+ref="urn:uuid:15325677-3062-fcda-92f2-3bb792ad48ad"
+href="https://lore.kernel.org/linux-arm-kernel/20261125040016.1675748-1-takano32@gmail.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">Sixteen of the 28 entries in mmu.json spell PublicDescription as
+&#34;PublicDescrition&#34;; the other 12 spell it correctly.  jevents.py reads
+only the keys it asks for by name, so those 16 fields are dead: the text
+is dropped without a word and never reaches the generated tables.
+
+Fixing them does not change the perf list output: every one of the 16
+entries has a BriefDescription with the same text, and jevents.py drops
+the long description when it equals the brief one.
+
+Running jevents.py for arm64 before and after this change gives a
+byte-identical generated string table, pmu-events-string.c.
+
+The file becomes self-consistent, and the field works if the brief
+text is ever changed on its own.  No text, name, code or expression
+changes.
+
+The three AMD entries that spelled BriefDescription as &#34;BriefDescript6ion&#34;
+were fixed in a separate patch, which is already in perf-tools-next as
+commit edd09316bd37 (&#34;perf vendor events amd: Fix a misspelled JSON key&#34;),
+so this patch now touches only the AmpereOneX file.
+
+Written with Hermes Agent, an LLM assistant; the author reviewed it and
+ran the generator as described.  perf was built, not run against
+hardware.
+
+Fixes: 16438b652b46 (&#34;perf vendor events arm64 AmpereOneX: Add core PMU events and metrics&#34;)
+Acked-by: Ilkka Koskinen &lt;ilkka@os.amperecomputing.com&gt;
+Signed-off-by: TAKANO Mitsuhiro &lt;takano32@gmail.com&gt;
+---
+ .../arch/arm64/ampere/ampereonex/mmu.json     | 32 +++++++++----------
+ 1 file <a href="https://lore.kernel.org/linux-arm-kernel/20261125040016.1675748-2-takano32@gmail.com/#related">changed</a>, 16 insertions(+), 16 deletions(-)
+
+<span
+class="head">diff --git a/tools/perf/pmu-events/arch/arm64/ampere/ampereonex/mmu.json b/tools/perf/pmu-events/arch/arm64/ampere/ampereonex/mmu.json
+index 66d83b680651..9457f9be4ecc 100644
+--- a/tools/perf/pmu-events/arch/arm64/ampere/ampereonex/mmu.json
++++ b/tools/perf/pmu-events/arch/arm64/ampere/ampereonex/mmu.json
+</span><span
+class="hunk">@@ -30,37 +30,37 @@
+</span>         &#34;BriefDescription&#34;: &#34;Data TLB translation cache hit on S2L2 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Data TLB translation cache hit on S2L1 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Data TLB translation cache hit on S2L1 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd805&#34;,
+         &#34;EventName&#34;: &#34;MMU_D_TRANS_CACHE_HIT_S2L1_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Data TLB translation cache hit on S2L1 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Data TLB translation cache hit on S2L0 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Data TLB translation cache hit on S2L0 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd806&#34;,
+         &#34;EventName&#34;: &#34;MMU_D_TRANS_CACHE_HIT_S2L0_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Data TLB translation cache hit on S2L0 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Data-side S1 page walk cache lookup&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Data-side S1 page walk cache lookup&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd807&#34;,
+         &#34;EventName&#34;: &#34;MMU_D_S1_WALK_CACHE_LOOKUP&#34;,
+         &#34;BriefDescription&#34;: &#34;Data-side S1 page walk cache lookup&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Data-side S1 page walk cache refill&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Data-side S1 page walk cache refill&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd808&#34;,
+         &#34;EventName&#34;: &#34;MMU_D_S1_WALK_CACHE_REFILL&#34;,
+         &#34;BriefDescription&#34;: &#34;Data-side S1 page walk cache refill&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Data-side S2 page walk cache lookup&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Data-side S2 page walk cache lookup&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd809&#34;,
+         &#34;EventName&#34;: &#34;MMU_D_S2_WALK_CACHE_LOOKUP&#34;,
+         &#34;BriefDescription&#34;: &#34;Data-side S2 page walk cache lookup&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Data-side S2 page walk cache refill&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Data-side S2 page walk cache refill&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd80a&#34;,
+         &#34;EventName&#34;: &#34;MMU_D_S2_WALK_CACHE_REFILL&#34;,
+         &#34;BriefDescription&#34;: &#34;Data-side S2 page walk cache refill&#34;
+<span
+class="hunk">@@ -90,61 +90,61 @@
+</span>         &#34;BriefDescription&#34;: &#34;Level 2 instruction translation buffer allocation&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction TLB translation cache hit on S1L2 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction TLB translation cache hit on S1L2 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd901&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_TRANS_CACHE_HIT_S1L2_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction TLB translation cache hit on S1L2 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction TLB translation cache hit on S1L1 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction TLB translation cache hit on S1L1 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd902&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_TRANS_CACHE_HIT_S1L1_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction TLB translation cache hit on S1L1 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction TLB translation cache hit on S1L0 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction TLB translation cache hit on S1L0 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd903&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_TRANS_CACHE_HIT_S1L0_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction TLB translation cache hit on S1L0 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction TLB translation cache hit on S2L2 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction TLB translation cache hit on S2L2 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd904&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_TRANS_CACHE_HIT_S2L2_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction TLB translation cache hit on S2L2 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction TLB translation cache hit on S2L1 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction TLB translation cache hit on S2L1 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd905&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_TRANS_CACHE_HIT_S2L1_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction TLB translation cache hit on S2L1 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction TLB translation cache hit on S2L0 walk cache entry&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction TLB translation cache hit on S2L0 walk cache entry&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd906&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_TRANS_CACHE_HIT_S2L0_WALK&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction TLB translation cache hit on S2L0 walk cache entry&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction-side S1 page walk cache lookup&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction-side S1 page walk cache lookup&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd907&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_S1_WALK_CACHE_LOOKUP&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction-side S1 page walk cache lookup&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction-side S1 page walk cache refill&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction-side S1 page walk cache refill&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd908&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_S1_WALK_CACHE_REFILL&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction-side S1 page walk cache refill&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction-side S2 page walk cache lookup&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction-side S2 page walk cache lookup&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd909&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_S2_WALK_CACHE_LOOKUP&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction-side S2 page walk cache lookup&#34;
+     },
+     {
+<span
+class="del">-        &#34;PublicDescrition&#34;: &#34;Instruction-side S2 page walk cache refill&#34;,
+</span><span
+class="add">+        &#34;PublicDescription&#34;: &#34;Instruction-side S2 page walk cache refill&#34;,
+</span>         &#34;EventCode&#34;: &#34;0xd90a&#34;,
+         &#34;EventName&#34;: &#34;MMU_I_S2_WALK_CACHE_REFILL&#34;,
+         &#34;BriefDescription&#34;: &#34;Instruction-side S2 page walk cache refill&#34;
+-- 
+2.53.0
+
+
+</pre></div></content></entry></feed>

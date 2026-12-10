@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="us-ascii"?>
+<feed
+xmlns="http://www.w3.org/2005/Atom"
+xmlns:thr="http://purl.org/syndication/thread/1.0"><title>MT6589 - search results</title><link
+rel="alternate"
+type="text/html"
+href="https://lore.kernel.org/linux-mediatek/?q=MT6589&amp;o=3&amp;l=3"/><link
+rel="self"
+href="https://lore.kernel.org/linux-mediatek/?q=MT6589&amp;o=3&amp;l=3&amp;x=A"/><id>urn:uuid:068940a6-bc8b-8469-f44f-8814799f8612</id><updated>2026-12-10T05:49:07Z</updated><entry><author><name>Roman Vivchar via B4 Relay</name><email>devnull+rva333.protonmail.com@kernel.org</email></author><title>[PATCH 6/8] watchdog: mediatek: add mt6768</title><updated>2026-11-26T12:41:37Z</updated><link
+href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-6-abc364a2447e@protonmail.com/"/><id>urn:uuid:b230077c-9f2f-95ca-0b15-97bbd9b8af56</id><thr:in-reply-to
+ref="urn:uuid:569377c7-e790-1082-814e-e2c5624afe9b"
+href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-0-abc364a2447e@protonmail.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">From: Roman Vivchar &lt;rva333@protonmail.com&gt;
+
+Add support for mt6768 watchdog, which provides 12 software resets.
+
+Signed-off-by: Roman Vivchar &lt;rva333@protonmail.com&gt;
+---
+ drivers/watchdog/mtk_wdt.c | 22 ++++++++++++++++++++++
+ 1 file <a href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-6-abc364a2447e@protonmail.com/#related">changed</a>, 22 insertions(+)
+
+<span
+class="head">diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
+index d180727986f2..45d56e8b5ef0 100644
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+</span><span
+class="hunk">@@ -11,6 +11,7 @@
+</span> 
+ #include &lt;dt-bindings/reset/mt2712-resets.h&gt;
+ #include &lt;dt-bindings/reset/mediatek,mt6735-wdt.h&gt;
+<span
+class="add">+#include &lt;dt-bindings/reset/mediatek,mt6768-wdt.h&gt;
+</span> #include &lt;dt-bindings/reset/mediatek,mt6795-resets.h&gt;
+ #include &lt;dt-bindings/reset/mediatek,mt6797-wdt.h&gt;
+ #include &lt;dt-bindings/reset/mediatek,mt8167-wdt.h&gt;
+<span
+class="hunk">@@ -107,6 +108,26 @@ static const struct mtk_wdt_data mt6735_data = {
+</span> 	.toprgu_sw_rst_num = MT6735_TOPRGU_RST_NUM,
+ };
+ 
+<span
+class="add">+static const u8 mt6768_toprgu_sw_rst_tb[] = {
++	[MT6768_TOPRGU_MM_RST]		= 1,
++	[MT6768_TOPRGU_MFG_RST]		= 2,
++	[MT6768_TOPRGU_VENC_RST]	= 3,
++	[MT6768_TOPRGU_VDEC_RST]	= 4,
++	[MT6768_TOPRGU_IMG_RST]		= 5,
++	[MT6768_TOPRGU_MD_RST]		= 7,
++	[MT6768_TOPRGU_CONN_RST]	= 9,
++	[MT6768_TOPRGU_APMIXED_RST]	= 10,
++	[MT6768_TOPRGU_CONN_MCU_RST]	= 12,
++	[MT6768_TOPRGU_C2K_RST]		= 15,
++	[MT6768_TOPRGU_AUDIO_RST]	= 17,
++	[MT6768_TOPRGU_CAMSYS_RST]	= 18,
++};
++
++static const struct mtk_wdt_data mt6768_data = {
++	.toprgu_sw_rst_tb = mt6768_toprgu_sw_rst_tb,
++	.toprgu_sw_rst_num = ARRAY_SIZE(mt6768_toprgu_sw_rst_tb),
++};
++
+</span> static const struct mtk_wdt_data mt6795_data = {
+ 	.toprgu_sw_rst_num = MT6795_TOPRGU_SW_RST_NUM,
+ };
+<span
+class="hunk">@@ -632,6 +653,7 @@ static const struct of_device_id mtk_wdt_dt_ids[] = {
+</span> 	{ .compatible = &#34;mediatek,mt2712-wdt&#34;, .data = &#38;mt2712_data },
+ 	{ .compatible = &#34;mediatek,mt6589-wdt&#34;, .data = &#38;mt6589_data },
+ 	{ .compatible = &#34;mediatek,mt6735-wdt&#34;, .data = &#38;mt6735_data },
+<span
+class="add">+	{ .compatible = &#34;mediatek,mt6768-wdt&#34;, .data = &#38;mt6768_data },
+</span> 	{ .compatible = &#34;mediatek,mt6795-wdt&#34;, .data = &#38;mt6795_data },
+ 	{ .compatible = &#34;mediatek,mt6797-wdt&#34;, .data = &#38;mt6797_data },
+ 	{ .compatible = &#34;mediatek,mt6833-wdt&#34; },
+
+-- 
+2.56.1
+
+
+
+</pre></div></content></entry><entry><author><name>Roman Vivchar via B4 Relay</name><email>devnull+rva333.protonmail.com@kernel.org</email></author><title>[PATCH 3/8] dt-bindings: watchdog: mediatek,mtk-wdt: add mt6768</title><updated>2026-11-26T12:41:37Z</updated><link
+href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-3-abc364a2447e@protonmail.com/"/><id>urn:uuid:51936138-046e-c28b-0ca9-e768b29e96a7</id><thr:in-reply-to
+ref="urn:uuid:569377c7-e790-1082-814e-e2c5624afe9b"
+href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-0-abc364a2447e@protonmail.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">From: Roman Vivchar &lt;rva333@protonmail.com&gt;
+
+Add a compatible string for the MT6768 watchdog and a binding header
+with its reset IDs.
+
+Signed-off-by: Roman Vivchar &lt;rva333@protonmail.com&gt;
+---
+ .../bindings/watchdog/mediatek,mtk-wdt.yaml           |  1 +
+ include/dt-bindings/reset/mediatek,mt6768-wdt.h       | 19 +++++++++++++++++++
+ 2 files <a href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-3-abc364a2447e@protonmail.com/#related">changed</a>, 20 insertions(+)
+
+<span
+class="head">diff --git a/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml b/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml
+index 72abc9cdc007..55e687b4a6fa 100644
+--- a/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/mediatek,mtk-wdt.yaml
+</span><span
+class="hunk">@@ -23,6 +23,7 @@ properties:
+</span>           - mediatek,mt2712-wdt
+           - mediatek,mt6589-wdt
+           - mediatek,mt6735-wdt
+<span
+class="add">+          - mediatek,mt6768-wdt
+</span>           - mediatek,mt6795-wdt
+           - mediatek,mt6797-wdt
+           - mediatek,mt6833-wdt
+<span
+class="head">diff --git a/include/dt-bindings/reset/mediatek,mt6768-wdt.h b/include/dt-bindings/reset/mediatek,mt6768-wdt.h
+new file mode 100644
+index 000000000000..d5af8f106ad4
+--- /dev/null
++++ b/include/dt-bindings/reset/mediatek,mt6768-wdt.h
+</span><span
+class="hunk">@@ -0,0 +1,19 @@
+</span><span
+class="add">+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_RESET_MEDIATEK_MT6768_WDT_H_
++#define _DT_BINDINGS_RESET_MEDIATEK_MT6768_WDT_H_
++
++#define MT6768_TOPRGU_MM_RST			0
++#define MT6768_TOPRGU_MFG_RST			1
++#define MT6768_TOPRGU_VENC_RST			2
++#define MT6768_TOPRGU_VDEC_RST			3
++#define MT6768_TOPRGU_IMG_RST			4
++#define MT6768_TOPRGU_MD_RST			5
++#define MT6768_TOPRGU_CONN_RST			6
++#define MT6768_TOPRGU_APMIXED_RST		7
++#define MT6768_TOPRGU_CONN_MCU_RST		8
++#define MT6768_TOPRGU_C2K_RST			9
++#define MT6768_TOPRGU_AUDIO_RST			10
++#define MT6768_TOPRGU_CAMSYS_RST		11
++
++#endif /* _DT_BINDINGS_RESET_MEDIATEK_MT6768_WDT_H_ */
+</span>
+-- 
+2.56.1
+
+
+
+</pre></div></content></entry><entry><author><name>Roman Vivchar via B4 Relay</name><email>devnull+rva333.protonmail.com@kernel.org</email></author><title>[PATCH 2/8] dt-bindings: serial: mediatek,uart: add mt6768</title><updated>2026-11-26T12:41:24Z</updated><link
+href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-2-abc364a2447e@protonmail.com/"/><id>urn:uuid:3037ea00-7b8e-0ffe-944d-eeb41384a796</id><thr:in-reply-to
+ref="urn:uuid:569377c7-e790-1082-814e-e2c5624afe9b"
+href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-0-abc364a2447e@protonmail.com/"/><content
+type="xhtml"><div
+xmlns="http://www.w3.org/1999/xhtml"><pre
+style="white-space:pre-wrap">From: Roman Vivchar &lt;rva333@protonmail.com&gt;
+
+Add a compatible string for the mt6768 UART that is compatible with the
+mt6577.
+
+Signed-off-by: Roman Vivchar &lt;rva333@protonmail.com&gt;
+---
+ Documentation/devicetree/bindings/serial/mediatek,uart.yaml | 1 +
+ 1 file <a href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-2-abc364a2447e@protonmail.com/#related">changed</a>, 1 insertion(+)
+
+<span
+class="head">diff --git a/Documentation/devicetree/bindings/serial/mediatek,uart.yaml b/Documentation/devicetree/bindings/serial/mediatek,uart.yaml
+index 5bd8a8853ae0..1ef0629c6015 100644
+--- a/Documentation/devicetree/bindings/serial/mediatek,uart.yaml
++++ b/Documentation/devicetree/bindings/serial/mediatek,uart.yaml
+</span><span
+class="hunk">@@ -31,6 +31,7 @@ properties:
+</span>               - mediatek,mt6589-uart
+               - mediatek,mt6755-uart
+               - mediatek,mt6765-uart
+<span
+class="add">+              - mediatek,mt6768-uart
+</span>               - mediatek,mt6779-uart
+               - mediatek,mt6795-uart
+               - mediatek,mt6797-uart
+
+-- 
+2.56.1
+
+
+
+</pre></div></content></entry></feed>
