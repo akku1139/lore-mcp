@@ -1,6 +1,6 @@
 import { LORE_ORIGIN, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES, MAX_QUERY_LENGTH, MAX_RAW_BYTES } from "./limits";
 import { parseAtomFeed } from "./atom";
-import { assertNotHtml, checkedResponseBytes, fetchLoreResponse, readStreamWithLimit, upstreamStatusError } from "./http";
+import { assertUsableResponse, checkedResponseBytes, fetchLoreResponse, formatUpstreamReport, readStreamWithLimit } from "./http";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
 import type { LoreSearchResult } from "./types";
 import { LoreError } from "./types";
@@ -26,9 +26,26 @@ export async function searchLore(input: {
   const upstream = await fetchLoreResponse(url, "application/atom+xml, application/xml;q=0.9, */*;q=0.1");
   let feed;
   try {
-    const bytes = await checkedResponseBytes(upstream.response, 2 * 1024 * 1024, "lore search");
+    const bytes = await checkedResponseBytes(upstream.response, 2 * 1024 * 1024, "lore search", url.toString(), upstream.elapsedMs);
     const xml = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-    feed = parseAtomFeed(xml);
+    try {
+      feed = parseAtomFeed(xml);
+    } catch (error) {
+      throw new LoreError(
+        formatUpstreamReport({
+          label: "lore search returned a body that is not an Atom feed",
+          requestUrl: url.toString(),
+          status: upstream.response.status,
+          statusText: upstream.response.statusText,
+          headers: upstream.response.headers,
+          elapsedMs: upstream.elapsedMs,
+          body: { bytes: bytes.subarray(0, 4096), truncated: bytes.byteLength > 4096 },
+          networkError: error instanceof Error ? error.message : String(error),
+          hint: "The response was 2xx and not HTML, but it did not parse as Atom. The upstream format may have changed."
+        }),
+        { cause: error }
+      );
+    }
   } finally {
     upstream.cleanup();
   }
@@ -49,9 +66,10 @@ export async function fetchRawMessage(messageIdInput: string): Promise<{
   bytes: Uint8Array;
 }> {
   const messageId = normalizeMessageId(messageIdInput);
-  const upstream = await fetchLoreResponse(loreMessageUrl(messageId, "raw"), "message/rfc822, text/plain;q=0.9, */*;q=0.1");
+  const url = loreMessageUrl(messageId, "raw");
+  const upstream = await fetchLoreResponse(url, "message/rfc822, text/plain;q=0.9, */*;q=0.1");
   try {
-    const bytes = await checkedResponseBytes(upstream.response, MAX_RAW_BYTES, "lore message");
+    const bytes = await checkedResponseBytes(upstream.response, MAX_RAW_BYTES, "lore message", url.toString(), upstream.elapsedMs);
     return { messageId, bytes };
   } finally {
     upstream.cleanup();
@@ -63,14 +81,11 @@ export async function fetchThreadMbox(messageIdInput: string): Promise<{
   bytes: Uint8Array;
 }> {
   const messageId = normalizeMessageId(messageIdInput);
-  const upstream = await fetchLoreResponse(loreMessageUrl(messageId, "t.mbox.gz"), "application/gzip, application/octet-stream;q=0.9, */*;q=0.1");
+  const url = loreMessageUrl(messageId, "t.mbox.gz");
+  const upstream = await fetchLoreResponse(url, "application/gzip, application/octet-stream;q=0.9, */*;q=0.1");
   const response = upstream.response;
   try {
-    if (!response.ok) {
-      try { await response.body?.cancel(); } catch { /* best-effort cancellation */ }
-      throw upstreamStatusError("lore thread", response.status);
-    }
-    assertNotHtml(response, "lore thread");
+    await assertUsableResponse(response, "lore thread", url.toString(), upstream.elapsedMs);
     if (!response.body) throw new LoreError("lore thread: response body is empty");
 
     const contentLength = Number(response.headers.get("content-length"));

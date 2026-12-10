@@ -8,10 +8,12 @@ import { validateListName } from "./lore/message-id";
 import { LoreError } from "./lore/types";
 
 function toolError(error: unknown) {
-  const message = error instanceof Error ? error.message : "Unknown lore.kernel.org error";
+  // Upstream reports already start with "lore.kernel.org:"; other errors get the prefix here.
+  const raw = error instanceof Error ? error.message : "Unknown lore.kernel.org error";
+  const text = raw.startsWith("lore.kernel.org:") ? raw : `lore.kernel.org: ${raw}`;
   return {
     isError: true as const,
-    content: [{ type: "text" as const, text: `lore.kernel.org: ${message}` }]
+    content: [{ type: "text" as const, text }]
   };
 }
 
