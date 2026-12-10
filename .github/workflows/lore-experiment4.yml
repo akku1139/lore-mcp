@@ -1,0 +1,26 @@
+name: lore-experiment4
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run experiment
+        run: python3 scripts/lore_experiment4.py
+
+      - name: Post report as issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create -R "$GITHUB_REPOSITORY" \
+            -t "lore experiment4 ${GITHUB_RUN_ID}" \
+            -F report.md || echo "could not create issue"
