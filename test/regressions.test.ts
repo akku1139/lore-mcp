@@ -34,7 +34,20 @@ describe("applied commit", () => {
     const sha = "4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa";
     const r = recordOf(0, msg("a@x", ["J", "j@x"], "Re: [PATCH] rnull: Add license header",
       `Applied, thanks!\n\n[1/1] rnull: Add license header to Makefile\ncommit: ${sha}\n`, "p@x"));
-    expect(r.verdicts[0]).toMatchObject({ verdict: "applied", commit: sha });
+    // The commit belongs to the [1/1] line, so it is carried by the per-patch entry, not the message verdict.
+    expect(r.applied_list[0]).toMatchObject({ index: 1, commit: sha });
+    expect(r.verdicts[0]).toMatchObject({ verdict: "applied", commit: null });
+  });
+
+  it("carries the notice branch to each listed patch", async () => {
+    const records = (await threadFixture("ccf-35-patch.mbox.gz")).map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "20261013151734.3177690-1-akkun11.open@gmail.com");
+    const report = patchStatusesOf(records, series, records.find((r) => r.subject_info.index === 0) ?? null);
+    const one = report.patches.find((p) => p.index === 1)!;
+    expect(one.applied?.branch).toBe("v7.4-next/clk");
+    expect(one.applied?.commit).toBe("3c764a2e704fad616a96bcba09290fcd4344caeb");
+    // series-level evidence must not borrow the first patch's commit
+    expect(report.series_evidence.every((e) => e.commit === null)).toBe(true);
   });
 });
 

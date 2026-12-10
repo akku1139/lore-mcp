@@ -265,6 +265,19 @@ if not r["error"]:
 else:
     check("12 CCF questions", False, f"error={r.get('kind')}")
 
+# 13: branch per patch, no borrowed commit at series level
+r = call("lore_get_patch_status", {"message_id": "20261013151734.3177690-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    by = {p["index"]: p for p in r["data"]["patches"]}
+    check("13 CCF: applied patches carry the notice branch",
+          all(by[i]["applied"]["branch"] == "v7.4-next/clk" for i in by if by[i]["state"] == "applied"),
+          f"branches={sorted({by[i]['applied']['branch'] for i in by if by[i]['state']=='applied'}, key=str)}")
+    check("13 CCF: series_evidence does not borrow a patch commit",
+          all(e["commit"] is None for e in r["data"]["series_evidence"]),
+          f"series_commits={[e['commit'] for e in r['data']['series_evidence']]}")
+else:
+    check("13 CCF branch", False, f"error={r.get('kind')}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")

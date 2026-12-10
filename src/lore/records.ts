@@ -159,6 +159,8 @@ export interface AppliedEntry {
   total: number;
   subject: string;
   commit: string | null;
+  /** Branch named by the notice's "Applied to <branch>" line, if any. */
+  branch: string | null;
 }
 
 export function appliedListOf(lines: string[]): AppliedEntry[] {
@@ -175,9 +177,20 @@ export function appliedListOf(lines: string[]): AppliedEntry[] {
         break;
       }
     }
-    out.push({ index: Number(m[1]), total: Number(m[2]), subject: m[3]!, commit });
+    out.push({ index: Number(m[1]), total: Number(m[2]), subject: m[3]!, commit, branch: null });
   }
   return out;
+}
+
+/**
+ * An applied notice with per-patch lines. Each patch's commit belongs to its own line, so the
+ * message-level verdict must not carry one of them; the branch from "Applied to <branch>" is shared.
+ */
+function appliedNoticeOf(lines: string[]): AppliedEntry[] {
+  const entries = appliedListOf(lines);
+  if (entries.length === 0) return entries;
+  const branch = hitsOf(lines).find((h) => h.verdict === "applied" && h.branch)?.branch ?? null;
+  return entries.map((e) => ({ ...e, branch }));
 }
 
 export interface ThreadRecord {
@@ -242,8 +255,10 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
     own_lines: lines,
     body_undecodable: message.body_undecodable,
     trailers: trailersOf(lines),
-    verdicts: hitsOf(lines),
-    applied_list: appliedListOf(lines),
+    verdicts: appliedListOf(lines).length > 0
+      ? hitsOf(lines).map((v) => ({ ...v, commit: null }))
+      : hitsOf(lines),
+    applied_list: appliedNoticeOf(lines),
     mentioned_patch_numbers: mentionedPatchNumbers(lines),
     questions: lines.filter((l) => !isDiffLine(l) && /\?\s*$/.test(l.trim())).map((l) => l.trim().slice(0, 200))
   };

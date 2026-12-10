@@ -187,7 +187,7 @@ export function patchStatusesOf(
             date: notice.date,
             line: `[${entry.index}/${entry.total}] ${entry.subject}`,
             commit: entry.commit,
-            branch: null
+            branch: entry.branch
           });
         }
       }
