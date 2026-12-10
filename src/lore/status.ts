@@ -70,8 +70,13 @@ function attributionOf(
 
 export interface StatusReport {
   patches: PatchStatus[];
-  /** Series-wide replies that name several patches; they cannot be attributed to one patch. */
+  /**
+   * Series-wide replies that name several patches. They cannot be attributed to one patch, so they
+   * never change a patch's state; they only give the series-level states below. One entry per message.
+   */
   series_evidence: StatusEvidence[];
+  /** States supported by series_evidence. "applied" from a series-wide reply is reported as possibly_applied. */
+  series_states: PatchState[];
 }
 
 export function patchStatusesOf(
@@ -84,6 +89,7 @@ export function patchStatusesOf(
   const series_patches = series.patches;
 
   const series_evidence: StatusEvidence[] = [];
+  const seriesKeys = new Set<string>();
   const patches: PatchStatus[] = series_patches.map((patch): PatchStatus => {
     const patchRecord = patch.message_id ? byMid.get(patch.message_id) ?? null : null;
     const evidence: StatusEvidence[] = [];
@@ -105,8 +111,11 @@ export function patchStatusesOf(
       if (attribution === "ambiguous") {
         // Named several patches: report once at series level, never as evidence for this patch.
         for (const hit of reply.verdicts) {
+          const key = `${reply.message_id}|${hit.verdict}|${hit.line}`;
+          if (seriesKeys.has(key)) continue;
+          seriesKeys.add(key);
           series_evidence.push({
-            state: hit.verdict === "changes_requested" ? "changes_requested" : hit.verdict,
+            state: hit.verdict === "applied" ? "possibly_applied" : hit.verdict,
             attribution: "series_reply",
             message_id: reply.message_id,
             from: reply.from_email || reply.from_name,
@@ -175,5 +184,7 @@ export function patchStatusesOf(
       notes
     };
   });
-  return { patches, series_evidence };
+  const series_states = [...new Set(series_evidence.map((e) => e.state))]
+    .sort((a, b) => PRIORITY.indexOf(a) - PRIORITY.indexOf(b));
+  return { patches, series_evidence, series_states };
 }

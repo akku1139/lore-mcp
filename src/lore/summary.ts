@@ -18,13 +18,27 @@ export interface ThreadSummary {
   timeline_truncated: boolean;
   decisions: Array<{ verdict: string; message_id: string | null; from: string; date: string | null; line: string; commit: string | null; branch: string | null }>;
   decisions_truncated: boolean;
-  open_questions: Array<{ message_id: string | null; from: string; date: string | null; question: string }>;
+  open_questions: Array<{
+    message_id: string | null;
+    from: string;
+    date: string | null;
+    question: string;
+    /** "open": no later reply. "possibly_answered": a later message from someone else decides or names the asker. */
+    state: "open" | "possibly_answered";
+    evidence_message_id: string | null;
+  }>;
   open_questions_truncated: boolean;
   notes: string[];
 }
 
 function who(r: ThreadRecord): string {
   return r.from_email || r.from_name;
+}
+
+function mentionsPerson(lines: string[], asker: ThreadRecord): boolean {
+  const text = lines.join("\n").toLowerCase();
+  if (asker.from_email && text.includes(asker.from_email.toLowerCase())) return true;
+  return asker.from_name.length > 3 && text.includes(asker.from_name.toLowerCase());
 }
 
 function kindOf(r: ThreadRecord): TimelineKind {
@@ -76,16 +90,26 @@ export function summarizeThread(records: ThreadRecord[], series: SeriesResult, r
     }))
   );
 
-  // A question is open when no later message from someone else replies to it.
+  // A direct reply from someone else closes a question. Without one, a later message from someone
+  // else that records a decision, or that names the asker, makes it "possibly_answered": the
+  // answer often sits on the patch rather than in a reply (b4 "Applied, thanks!" does this).
   const openQuestions: ThreadSummary["open_questions"] = [];
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null) continue;
-    const answered = records.some((s) =>
-      s.in_reply_to === r.message_id && s.from_email !== r.from_email && s.index > r.index
-    );
-    if (answered) continue;
+    const later = records.filter((s) => s.index > r.index && s.from_email !== r.from_email);
+    if (later.some((s) => s.in_reply_to === r.message_id)) continue;
+    const decider = later.find((s) => s.verdicts.length > 0) ?? null;
+    const namer = later.find((s) => mentionsPerson(s.own_lines, r)) ?? null;
+    const evidence = decider ?? namer;
     for (const question of r.questions) {
-      openQuestions.push({ message_id: r.message_id, from: who(r), date: r.date, question });
+      openQuestions.push({
+        message_id: r.message_id,
+        from: who(r),
+        date: r.date,
+        question,
+        state: evidence ? "possibly_answered" : "open",
+        evidence_message_id: evidence?.message_id ?? null
+      });
     }
   }
 

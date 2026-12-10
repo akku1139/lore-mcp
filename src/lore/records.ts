@@ -113,6 +113,10 @@ export function isDiffLine(line: string): boolean {
 
 function hitsOf(lines: string[]): VerdictHit[] {
   const hits: VerdictHit[] = [];
+  // A "commit: <sha>" line anywhere in the message is the message's commit, even when it is
+  // several lines below "Applied, thanks!" (b4 puts it under the patch subject).
+  const commitLine = lines.find((l) => /\bcommit\b/i.test(l) && /\b[0-9a-f]{40}\b/.test(l));
+  const messageCommit = commitLine ? /\b([0-9a-f]{40})\b/.exec(commitLine)![1]! : null;
   for (const [position, line] of lines.entries()) {
     if (NEGATED_RE.test(line) || isDiffLine(line)) continue;
     const trimmed = line.trim();
@@ -130,8 +134,10 @@ function hitsOf(lines: string[]): VerdictHit[] {
     if (/^\W*withdrawn\b/i.test(trimmed) || /\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed)) found.push("withdrawn");
     if (found.length === 0) continue;
     // The commit usually sits on the same line or on a link line right after the verdict.
-    const nearby = [trimmed, ...lines.slice(position + 1, position + 3).map((l) => l.trim())].join("\n");
-    const commit = (/\b([0-9a-f]{40})\b/.exec(nearby)?.[1]) ?? (/commit\/?\?id=([0-9a-f]{40})|\/commit\/([0-9a-f]{40})/.exec(nearby)?.slice(1).find(Boolean)) ?? null;
+    const nearby = [trimmed, ...lines.slice(position + 1, position + 8).map((l) => l.trim())].join("\n");
+    const commit = (/\b([0-9a-f]{40})\b/.exec(nearby)?.[1])
+      ?? (/commit\/?\?id=([0-9a-f]{40})|\/commit\/([0-9a-f]{40})/.exec(nearby)?.slice(1).find(Boolean))
+      ?? messageCommit;
     const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
     for (const verdict of found) hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch });
   }

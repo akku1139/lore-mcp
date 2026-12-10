@@ -215,6 +215,30 @@ r = call("lore_search", {"cc": "akkun11.open@gmail.com", "list": "linux-block", 
 snips = [len(i["snippet"]) for i in r.get("data", {}).get("items", [])] if not r["error"] else []
 check("10 cc search snippets are non-empty", bool(snips) and all(n > 0 for n in snips), f"snippet_lengths={snips}")
 
+# 11: review follow-ups
+r = call("lore_get_patch_status", {"message_id": "20261013151734.3177690-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    ev = [(e["message_id"], e["line"]) for e in r["data"]["series_evidence"]]
+    check("11 series_evidence has no duplicates", len(ev) == len(set(ev)), f"entries={len(ev)} unique={len(set(ev))} states={r['data']['series_states']}")
+else:
+    check("11 series_evidence", False, f"error={r.get('kind')}")
+
+r = call("lore_get_patch_status", {"message_id": "20261209122150.62736-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    commits = [e["commit"] for e in r["data"]["target"]["evidence"] if e["commit"]]
+    check("11 applied status carries the commit from the message",
+          "4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa" in commits, f"commits={commits}")
+else:
+    check("11 applied commit", False, f"error={r.get('kind')}")
+
+r = call("lore_get_thread_summary", {"message_id": "20261209122150.62736-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    qs = r["data"]["open_questions"]
+    check("11 open questions carry a state",
+          all(q["state"] in ("open", "possibly_answered") for q in qs), f"states={[q['state'] for q in qs]}")
+else:
+    check("11 summary questions", False, f"error={r.get('kind')}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")

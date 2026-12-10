@@ -204,8 +204,9 @@ export function createServer(): McpServer {
       description:
         "Estimate the state of each patch in a series from thread evidence: posted, under_review, changes_requested, queued, applied, " +
         "possibly_applied, rejected, withdrawn, superseded or unknown. Each state lists the messages it came from and how they were " +
-        "attributed (direct_reply, subject_match, series_reply). Series-wide replies are never treated as proof for one patch: they give " +
-        "possibly_applied. Messages that mention other patch numbers are ignored for a patch. Read the evidence, not just the state.",
+        "attributed (direct_reply, subject_match). Replies that name several patches are series-wide: they are listed once each in " +
+        "series_evidence and summarised in series_states (applied becomes possibly_applied), and they never change an individual patch's state. " +
+        "Read the evidence, not just the state.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID of a patch or the cover letter, or a lore URL")
       })
@@ -223,6 +224,7 @@ export function createServer(): McpServer {
           series: { version: series.version, total: series.total, is_series: series.is_series, notes: series.notes },
           target: report.patches.find((s) => s.message_id === messageId) ?? null,
           patches: report.patches,
+          series_states: report.series_states,
           series_evidence: report.series_evidence
         });
       } catch (error) {
