@@ -1,4 +1,4 @@
-import { LORE_ORIGIN, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES, MAX_RAW_BYTES } from "./limits";
+import { LORE_ORIGIN, MAX_RAW_BYTES } from "./limits";
 import { AtomReducer, parseAtomFeed } from "./atom";
 import {
   assertUsableResponse,
@@ -14,6 +14,11 @@ import { parseThreadMessage } from "./email";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
 import type { ParsedLoreMessage, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
+import { iterateMboxStream } from "./mbox-stream";
+import { assembleThreadPage, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
+import { recordOf, type ThreadRecord } from "./records";
+import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_THREAD_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
+import { parseLoreMessage } from "./email";
 
 /** Upper bound on bytes read from one Atom search response. Entries beyond the page are never read. */
 export const MAX_ATOM_STREAM_BYTES = 32 * 1024 * 1024;
@@ -136,7 +141,8 @@ export async function fetchRawMessage(messageIdInput: string): Promise<{
   }
 }
 
-async function fetchThreadMbox(messageId: string): Promise<Uint8Array> {
+/** Decompressed t.mbox.gz as a stream. `done` releases the upstream request. */
+async function fetchThreadStream(messageId: string): Promise<{ stream: ReadableStream<Uint8Array>; done: () => void }> {
   const url = loreMessageUrl(messageId, "t.mbox.gz");
   const upstream = await fetchLoreResponse(url, "application/gzip, application/octet-stream;q=0.9, */*;q=0.1");
   const response = upstream.response;
@@ -160,59 +166,85 @@ async function fetchThreadMbox(messageId: string): Promise<Uint8Array> {
         controller.enqueue(chunk);
       }
     }));
-
-    let decompressed: ReadableStream<Uint8Array>;
-    try {
-      decompressed = boundedCompressed.pipeThrough(
-        new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>
-      );
-    } catch (error) {
-      throw new LoreError("lore thread: invalid gzip stream", { cause: error, kind: "parse_failed" });
-    }
-
-    return await readStreamWithLimit(decompressed, MAX_DECOMPRESSED_MBOX_BYTES, "decompressed lore thread");
-  } finally {
+    const decompressed = boundedCompressed.pipeThrough(
+      new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>
+    );
+    return { stream: decompressed, done: upstream.cleanup };
+  } catch (error) {
     upstream.cleanup();
+    throw error;
   }
 }
 
 function unparsedMessage(index: number, reason: string): ParsedLoreMessage {
   return {
-    message_id: null,
-    subject: null,
-    from: null,
-    sender: null,
-    to: [],
-    cc: [],
-    date: null,
-    in_reply_to: null,
-    references: null,
-    mailing_list: null,
-    headers: [],
-    content_type: null,
-    transfer_encoding: null,
-    charset: null,
-    body_decoding: "undecodable",
-    body_undecodable: true,
+    message_id: null, subject: null, from: null, sender: null, to: [], cc: [], date: null,
+    in_reply_to: null, references: null, mailing_list: null, headers: [],
+    content_type: null, transfer_encoding: null, charset: null,
+    body_decoding: "undecodable", body_undecodable: true,
     body_note: `Message ${index} could not be parsed: ${reason}`,
-    body: "",
-    body_truncated: false,
-    attachments: []
+    body: "", body_truncated: false, attachments: []
   };
 }
 
-/** Fetch and parse every message of a thread, in archive order. */
-export async function loadThread(messageIdInput: string): Promise<{ messageId: string; messages: ParsedLoreMessage[] }> {
-  const messageId = normalizeMessageId(messageIdInput);
-  const mbox = await fetchThreadMbox(messageId);
-  const chunks = splitMboxrd(mbox);
-  const messages: ParsedLoreMessage[] = [];
-  for (const [index, chunk] of chunks.entries()) {
-    try {
-      messages.push(await parseThreadMessage(unescapeMboxrd(chunk)));
-    } catch (error) {
-      messages.push(unparsedMessage(index, error instanceof Error ? error.message : "unknown error"));
-    }
+async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: number): Promise<ParsedLoreMessage> {
+  try {
+    return await parseLoreMessage(unescapeMboxrd(bytes), { bodyLimit, includeRaw: false });
+  } catch (error) {
+    return unparsedMessage(index, error instanceof Error ? error.message : "unknown error");
   }
-  return { messageId, messages };
+}
+
+/**
+ * One page of a thread. Streams the mbox and keeps only the messages of the requested page, so the
+ * whole thread is never held in memory.
+ */
+export async function loadThreadPage(messageIdInput: string, request: ThreadRequest): Promise<ThreadPage> {
+  const messageId = normalizeMessageId(messageIdInput);
+  const window = threadWindow(messageId, request);
+  const { stream, done } = await fetchThreadStream(messageId);
+  const kept: Array<{ index: number; bytes: Uint8Array }> = [];
+  let total = 0;
+  let keptBytes = 0;
+  try {
+    for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
+      total = message.index + 1;
+      if (message.index >= window.offset && message.index < window.offset + window.limit) {
+        keptBytes += message.bytes.byteLength;
+        if (keptBytes > MAX_PAGE_RAW_BYTES) {
+          throw new LoreError(
+            `lore thread: the requested page is larger than ${MAX_PAGE_RAW_BYTES} bytes; use a smaller limit`,
+            { kind: "response_too_large" }
+          );
+        }
+        kept.push(message);
+      }
+    }
+  } finally {
+    done();
+  }
+  const parsed: ParsedLoreMessage[] = [];
+  for (const message of kept) {
+    parsed.push(await parseMessageBytes(message.index, message.bytes, MAX_THREAD_BODY_CHARS));
+  }
+  return assembleThreadPage(messageId, total, window, parsed, request);
+}
+
+/**
+ * Every message of a thread as records, for series / status / summary. Bodies are kept up to
+ * MAX_MESSAGE_BODY_CHARS each, and messages are parsed one at a time while streaming.
+ */
+export async function loadThreadRecords(messageIdInput: string): Promise<{ messageId: string; records: ThreadRecord[] }> {
+  const messageId = normalizeMessageId(messageIdInput);
+  const { stream, done } = await fetchThreadStream(messageId);
+  const records: ThreadRecord[] = [];
+  try {
+    for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
+      const parsed = await parseMessageBytes(message.index, message.bytes, MAX_MESSAGE_BODY_CHARS);
+      records.push(recordOf(message.index, parsed));
+    }
+  } finally {
+    done();
+  }
+  return { messageId, records };
 }

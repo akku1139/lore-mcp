@@ -1,0 +1,215 @@
+import type { ParsedLoreMessage } from "./types";
+
+/** Strip angle brackets and whitespace from a Message-ID. */
+export function normalizeMid(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim().replace(/^<|>$/g, "").trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function referencesOf(value: string | null | undefined): string[] {
+  if (!value) return [];
+  const ids = value.match(/<[^>]+>|[^\s<>]+@[^\s<>]+/g) ?? [];
+  return ids.map((id) => normalizeMid(id)).filter((id): id is string => id !== null);
+}
+
+export interface SubjectInfo {
+  /** Subject without Re:/Fwd: prefixes and bracket tags. */
+  clean: string;
+  /** True for a patch or cover letter posting; false for replies, even when they quote the tag. */
+  isPatch: boolean;
+  isReply: boolean;
+  isCover: boolean;
+  version: number | null;
+  /** Patch number (1-based), 0 for a cover letter, null when the subject has no n/m. */
+  index: number | null;
+  total: number | null;
+}
+
+export function parseSubject(subject: string | null): SubjectInfo {
+  const raw = subject ?? "";
+  const brackets = [...raw.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1] ?? "");
+  const patchBracket = brackets.find((b) => /\bPATCH\b/i.test(b)) ?? null;
+  const isReply = /^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i.test(raw);
+  const clean = raw
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (patchBracket === null || isReply) {
+    return { clean, isPatch: false, isReply, isCover: false, version: null, index: null, total: null };
+  }
+  const version = /\bv(\d+)\b/i.exec(patchBracket);
+  const position = /(\d+)\s*\/\s*(\d+)/.exec(patchBracket);
+  const index = position ? Number(position[1]) : null;
+  return {
+    clean,
+    isPatch: true,
+    isReply: false,
+    isCover: index === 0,
+    version: version ? Number(version[1]) : 1,
+    index,
+    total: position ? Number(position[2]) : null
+  };
+}
+
+export const TRAILER_NAMES = [
+  "Signed-off-by",
+  "Reviewed-by",
+  "Acked-by",
+  "Tested-by",
+  "Reported-by",
+  "Suggested-by",
+  "Co-developed-by",
+  "Fixes",
+  "Link",
+  "Closes",
+  "Cc"
+] as const;
+
+export interface Trailer {
+  name: string;
+  value: string;
+  line: string;
+}
+
+const QUOTED_RE = /^\s*>/;
+
+/** Lines of a message body that were written by the author (not quoted from earlier mail). */
+export function ownLines(body: string): string[] {
+  return body.split("\n").filter((line) => !QUOTED_RE.test(line));
+}
+
+const TRAILER_RE = new RegExp(`^\\s*(${TRAILER_NAMES.join("|")}):\\s*(.+?)\\s*$`, "i");
+
+export function trailersOf(lines: string[]): Trailer[] {
+  const out: Trailer[] = [];
+  for (const line of lines) {
+    const m = TRAILER_RE.exec(line);
+    if (!m) continue;
+    const canonical = TRAILER_NAMES.find((n) => n.toLowerCase() === m[1]!.toLowerCase()) ?? m[1]!;
+    out.push({ name: canonical, value: m[2]!.trim(), line: line.trim() });
+  }
+  return out;
+}
+
+export type Verdict = "applied" | "queued" | "rejected" | "changes_requested" | "withdrawn";
+
+export interface VerdictHit {
+  verdict: Verdict;
+  line: string;
+  /** Git commit IDs or git.kernel.org commit links found on the same line. */
+  commit: string | null;
+  /** Branch named after "applied to" (e.g. 'for-next'). */
+  branch: string | null;
+}
+
+const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected)\b|\bunapplied\b/i;
+
+/** Lines that are part of a diff or a code block, never prose. */
+export function isDiffLine(line: string): boolean {
+  return /^\s*[+-]/.test(line) || /^\s*@@/.test(line) || /^\s*diff --git /.test(line);
+}
+
+function hitsOf(lines: string[]): VerdictHit[] {
+  const hits: VerdictHit[] = [];
+  for (const [position, line] of lines.entries()) {
+    if (NEGATED_RE.test(line) || isDiffLine(line)) continue;
+    const trimmed = line.trim();
+    const found: Verdict[] = [];
+    // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
+    // "Applied to for-next", "queued for v6.3"), not anywhere in a sentence ("I have applied everything").
+    if (/^\W*applied(,?\s*thanks|\s*!|\.?\s*$|\s+to\s)/i.test(trimmed) || /\bapplied to ['"][^'"]+['"]/i.test(trimmed)) {
+      found.push("applied");
+    }
+    if (/^\W*queued(,?\s*thanks|\s*!|\.?\s*$|\s+to\s)/i.test(trimmed) || /\bqueued to ['"]?[\w./-]+/i.test(trimmed)) found.push("queued");
+    if (/^\W*(rejected|nacked)(,?\s*thanks|\s*!|\.?\s*$)/i.test(trimmed) || /^\s*Nacked-by:/i.test(trimmed) || /^NAK\b/.test(trimmed)) found.push("rejected");
+    if (/\b(changes requested|please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed)) {
+      found.push("changes_requested");
+    }
+    if (/^\W*withdrawn\b/i.test(trimmed) || /\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed)) found.push("withdrawn");
+    if (found.length === 0) continue;
+    // The commit usually sits on the same line or on a link line right after the verdict.
+    const nearby = [trimmed, ...lines.slice(position + 1, position + 3).map((l) => l.trim())].join("\n");
+    const commit = (/\b([0-9a-f]{40})\b/.exec(nearby)?.[1]) ?? (/commit\/?\?id=([0-9a-f]{40})|\/commit\/([0-9a-f]{40})/.exec(nearby)?.slice(1).find(Boolean)) ?? null;
+    const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
+    for (const verdict of found) hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch });
+  }
+  return hits;
+}
+
+/** Patch numbers mentioned as "n/m" in a body, used to tell whether a reply is about one patch. */
+export function mentionedPatchNumbers(lines: string[]): number[] {
+  const out = new Set<number>();
+  for (const line of lines) {
+    for (const m of line.matchAll(/\b(\d{1,3})\/(\d{1,3})\b/g)) out.add(Number(m[1]));
+  }
+  return [...out];
+}
+
+export interface ThreadRecord {
+  index: number;
+  message_id: string | null;
+  in_reply_to: string | null;
+  references: string[];
+  date: string | null;
+  from_name: string;
+  from_email: string;
+  to: string[];
+  cc: string[];
+  sender: string | null;
+  subject: string | null;
+  subject_info: SubjectInfo;
+  mailing_list: string | null;
+  /** Non-quoted lines of the body (or the whole body if it is undecodable: then empty). */
+  own_lines: string[];
+  body_undecodable: boolean;
+  trailers: Trailer[];
+  verdicts: VerdictHit[];
+  mentioned_patch_numbers: number[];
+  questions: string[];
+}
+
+function addressParts(value: unknown): { name: string; email: string } {
+  if (!value || typeof value !== "object") return { name: "", email: typeof value === "string" ? value : "" };
+  const v = value as { name?: string; address?: string };
+  return { name: v.name ?? "", email: v.address ?? "" };
+}
+
+function addressList(values: unknown[]): string[] {
+  return values
+    .flatMap((value) => {
+      if (value && typeof value === "object" && Array.isArray((value as { group?: unknown[] }).group)) {
+        return (value as { group: unknown[] }).group.map(addressParts);
+      }
+      return [addressParts(value)];
+    })
+    .map((a) => a.email)
+    .filter((e) => e.length > 0);
+}
+
+export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecord {
+  const from = addressParts(message.from);
+  const lines = message.body_undecodable ? [] : ownLines(message.body);
+  return {
+    index,
+    message_id: normalizeMid(message.message_id),
+    in_reply_to: normalizeMid(message.in_reply_to),
+    references: referencesOf(message.references),
+    date: message.date,
+    from_name: from.name,
+    from_email: from.email,
+    to: addressList(message.to),
+    cc: addressList(message.cc),
+    sender: message.sender,
+    subject: message.subject,
+    subject_info: parseSubject(message.subject),
+    mailing_list: message.mailing_list,
+    own_lines: lines,
+    body_undecodable: message.body_undecodable,
+    trailers: trailersOf(lines),
+    verdicts: hitsOf(lines),
+    mentioned_patch_numbers: mentionedPatchNumbers(lines),
+    questions: lines.filter((l) => !isDiffLine(l) && /\?\s*$/.test(l.trim())).map((l) => l.trim().slice(0, 200))
+  };
+}

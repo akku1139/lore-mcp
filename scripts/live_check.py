@@ -164,6 +164,57 @@ days = sorted({i["updated"][:10] for i in r.get("data", {}).get("items", [])}) i
 check("9 single-day d: range returns only that day (Atom updated)",
       not r["error"] and days == ["2026-12-10"], f"error={r.get('kind')} days={days}")
 
+# 10: series / status / summary / grouping / sort / cc snippet
+r = call("lore_get_patch_series", {"message_id": "20261013151734.3177690-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    d = r["data"]
+    check("10 series: CCF 35-patch complete and in order",
+          d["total"] == 35 and len(d["patches"]) == 35 and d["missing_patch_indices"] == [],
+          f"total={d['total']} patches={len(d['patches'])} missing={d['missing_patch_indices']}")
+else:
+    check("10 series CCF", False, f"error={r.get('kind')}")
+
+r = call("lore_get_patch_series", {"message_id": "20261112-powervr-sgx-v1-0-c69b84bac011@telaak.dev"})
+check("10 series: PowerVR base-commit comes from the cover letter",
+      not r["error"] and r["data"]["base_commit"]["value"] == "c88084027d0e922dd925b96e5a0d184ba04a8f43",
+      f"error={r.get('kind')} base={r.get('data', {}).get('base_commit')}")
+
+r = call("lore_get_patch_status", {"message_id": "20261209122150.62736-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    t = r["data"]["target"]
+    check("10 status: rnull SPDX patch is applied with a direct reply as evidence",
+          t and t["state"] == "applied" and any(e["attribution"] == "direct_reply" for e in t["evidence"]),
+          f"state={t and t['state']} evidence={[(e['state'], e['attribution'], e['message_id']) for e in t['evidence']] if t else None}")
+else:
+    check("10 status rnull", False, f"error={r.get('kind')}")
+
+r = call("lore_get_thread_summary", {"message_id": "20261209122150.62736-1-akkun11.open@gmail.com"})
+check("10 summary: decisions carry Message-IDs",
+      not r["error"] and any(d["verdict"] == "applied" and d["message_id"] for d in r["data"]["decisions"]),
+      f"error={r.get('kind')} decisions={[(d['verdict'], d['message_id']) for d in r.get('data', {}).get('decisions', [])]}")
+
+r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": 10, "group_by_thread": True})
+if not r["error"]:
+    threads = r["data"]["threads"]
+    members = sum(len(t["members"]) for t in threads)
+    check("10 group_by_thread keeps every hit and labels the approximation",
+          members == r["data"]["count"] and "approximate" in r["data"]["grouping"],
+          f"hits={r['data']['count']} members={members} groups={len(threads)}")
+else:
+    check("10 group_by_thread", False, f"error={r.get('kind')}")
+
+r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": 20})
+if not r["error"]:
+    upd = [i["updated"] for i in r["data"]["items"]]
+    check("10 sort: lore returns hits newest first (checked on a 20-hit page)",
+          upd == sorted(upd, reverse=True), f"first={upd[:3]} last={upd[-2:]}")
+else:
+    check("10 sort", False, f"error={r.get('kind')}")
+
+r = call("lore_search", {"cc": "akkun11.open@gmail.com", "list": "linux-block", "limit": 5})
+snips = [len(i["snippet"]) for i in r.get("data", {}).get("items", [])] if not r["error"] else []
+check("10 cc search snippets are non-empty", bool(snips) and all(n > 0 for n in snips), f"snippet_lengths={snips}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")

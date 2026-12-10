@@ -153,35 +153,55 @@ function viewOf(index: number, message: ParsedLoreMessage): ThreadMessageView {
   };
 }
 
+export interface ThreadWindow {
+  /** First message index to return. */
+  offset: number;
+  /** Number of messages to return. */
+  limit: number;
+  /** Total recorded in the cursor, if one was given; must match the thread when it is read. */
+  cursorTotal: number | null;
+}
+
 /**
- * Build one page of a thread. `messages` must be in mbox (archive) order and must be the
- * complete thread, so that offsets are stable across calls.
+ * Decide which messages a request needs, before the thread is read. The cursor is checked for
+ * the thread it belongs to; its total is checked after reading (see assembleThreadPage).
  */
-export function buildThreadPage(
-  rootMessageId: string,
-  messages: ParsedLoreMessage[],
-  request: ThreadRequest
-): ThreadPage {
-  const total = messages.length;
-  let offset = request.offset;
+export function threadWindow(rootMessageId: string, request: ThreadRequest): ThreadWindow {
   if (request.cursor) {
     const cursor = decodeCursor(request.cursor);
     if (cursor.m !== rootMessageId) {
       throw new LoreError("cursor belongs to a different thread; start again without cursor", { kind: "invalid_cursor" });
     }
-    if (cursor.t !== total) {
-      throw new LoreError(
-        `thread changed since the cursor was issued (was ${cursor.t} messages, now ${total}); start again without cursor`,
-        { kind: "invalid_cursor" }
-      );
-    }
-    offset = cursor.o;
+    return { offset: cursor.o, limit: request.limit, cursorTotal: cursor.t };
   }
+  return { offset: request.offset, limit: request.limit, cursorTotal: null };
+}
+
+/**
+ * Assemble a page from the messages in [window.offset, window.offset + window.limit).
+ * `pageMessages` must be exactly those messages, in order.
+ */
+export function assembleThreadPage(
+  rootMessageId: string,
+  total: number,
+  window: ThreadWindow,
+  pageMessages: ParsedLoreMessage[],
+  request: ThreadRequest
+): ThreadPage {
+  if (window.cursorTotal !== null && window.cursorTotal !== total) {
+    throw new LoreError(
+      `thread changed since the cursor was issued (was ${window.cursorTotal} messages, now ${total}); start again without cursor`,
+      { kind: "invalid_cursor" }
+    );
+  }
+  const offset = window.offset;
   if (offset > total) {
     throw new LoreError(`offset ${offset} is beyond the last message (total ${total})`, { kind: "invalid_input" });
   }
-
-  const end = Math.min(total, offset + request.limit);
+  const end = Math.min(total, offset + window.limit);
+  if (pageMessages.length !== end - offset) {
+    throw new LoreError(`internal: expected ${end - offset} page messages, got ${pageMessages.length}`, { kind: "parse_failed" });
+  }
   const hasMore = end < total;
   const perMessageDefault = request.bodyMode === "full" ? THREAD_DEFAULTS.fullBodyChars : THREAD_DEFAULTS.previewBodyChars;
   const perMessageLimit = request.maxBodyChars ?? perMessageDefault;
@@ -190,9 +210,8 @@ export function buildThreadPage(
   const views: ThreadMessageView[] = [];
   let anyTruncated = false;
 
-  for (let i = offset; i < end; i += 1) {
-    const message = messages[i]!;
-    const view = viewOf(i, message);
+  for (const [position, message] of pageMessages.entries()) {
+    const view = viewOf(offset + position, message);
     if (message.body_undecodable) {
       view.body_omitted_reason = "undecodable";
       views.push(view);
@@ -236,9 +255,7 @@ export function buildThreadPage(
     views.push(view);
   }
 
-  const nextCursor = hasMore
-    ? encodeCursor({ o: end, m: rootMessageId, t: total })
-    : null;
+  const nextCursor = hasMore ? encodeCursor({ o: end, m: rootMessageId, t: total }) : null;
 
   return {
     message_id: rootMessageId,
@@ -251,4 +268,11 @@ export function buildThreadPage(
     body_mode: request.bodyMode,
     messages: views
   };
+}
+
+/** Convenience for a fully loaded thread (used by tests and small threads). */
+export function buildThreadPage(rootMessageId: string, messages: ParsedLoreMessage[], request: ThreadRequest): ThreadPage {
+  const window = threadWindow(rootMessageId, request);
+  const pageMessages = messages.slice(window.offset, window.offset + window.limit);
+  return assembleThreadPage(rootMessageId, messages.length, window, pageMessages, request);
 }

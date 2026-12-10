@@ -19,6 +19,9 @@ export interface LoreSearchResult {
   has_more: boolean;
   next_offset: number | null;
   items: LoreSearchItem[];
+  /** Present only when group_by_thread was requested. */
+  threads?: unknown[];
+  grouping?: string;
 }
 
 /** How the returned body was produced. */
