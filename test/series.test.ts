@@ -63,6 +63,7 @@ describe("patch status with evidence", () => {
     const report = patchStatusesOf(records, series, null);
     const target = report.patches.find((p) => p.message_id === mid)!;
     expect(target.state).toBe("applied");
+    expect(target.applied?.commit).toBe("4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa");
     expect(target.evidence.find((e) => e.state === "applied")).toMatchObject({
       attribution: "direct_reply",
       message_id: "179682529985.9295.18014185307804419852.b4-ty@b4"

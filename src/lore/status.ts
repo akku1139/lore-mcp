@@ -175,7 +175,9 @@ export function patchStatusesOf(
       let found = false;
       for (const notice of notices) {
         for (const entry of notice.applied_list) {
-          if (entry.index !== patch.index) continue;
+          // An unnumbered patch is the only patch of its series, so it is "1/1" in the notice.
+          const position = patch.index ?? (series.patches.length === 1 ? 1 : null);
+          if (position === null || entry.index !== position) continue;
           if (entry.total !== null && series.total !== null && entry.total !== series.total) continue;
           found = true;
           const matches = sameSubject(entry.subject, patchRecord.subject_info.clean);
