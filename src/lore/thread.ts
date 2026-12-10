@@ -1,0 +1,254 @@
+import type { BodyDecoding, ParsedLoreMessage } from "./types";
+import { LoreError } from "./types";
+
+export const BODY_MODES = ["headers", "preview", "full"] as const;
+export type BodyMode = (typeof BODY_MODES)[number];
+
+export const THREAD_DEFAULTS = {
+  limit: 10,
+  maxLimit: 50,
+  previewBodyChars: 1_000,
+  fullBodyChars: 20_000,
+  maxTotalChars: 60_000
+} as const;
+
+export interface ThreadRequest {
+  bodyMode: BodyMode;
+  maxBodyChars?: number | undefined;
+  maxTotalChars?: number | undefined;
+  includeQuoted: boolean;
+  includeDiff: boolean;
+  offset: number;
+  limit: number;
+  cursor?: string | undefined;
+}
+
+export interface ThreadMessageView {
+  index: number;
+  message_id: string | null;
+  in_reply_to: string | null;
+  references: string | null;
+  date: string | null;
+  from: unknown;
+  sender: string | null;
+  to: unknown[];
+  cc: unknown[];
+  subject: string | null;
+  mailing_list: string | null;
+  content_type: string | null;
+  transfer_encoding: string | null;
+  charset: string | null;
+  body_decoding: BodyDecoding;
+  body_undecodable: boolean;
+  body: string | null;
+  body_chars: number;
+  body_truncated: boolean;
+  body_omitted_reason: "headers_only" | "total_budget_exhausted" | "undecodable" | null;
+  quoted_lines_omitted: number;
+  diff_lines_omitted: number;
+  original_body_available: boolean;
+  parse_error?: string;
+}
+
+export interface ThreadPage {
+  message_id: string;
+  total_count: number;
+  offset: number;
+  returned_count: number;
+  has_more: boolean;
+  next_cursor: string | null;
+  truncated: boolean;
+  body_mode: BodyMode;
+  messages: ThreadMessageView[];
+}
+
+interface CursorPayload {
+  v: 1;
+  o: number;
+  m: string;
+  t: number;
+}
+
+// base64url without Buffer (Workers may not have nodejs_compat)
+function toBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(value: string): string {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+export function encodeCursor(payload: Omit<CursorPayload, "v">): string {
+  return toBase64Url(JSON.stringify({ v: 1, ...payload }));
+}
+
+export function decodeCursor(cursor: string): CursorPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fromBase64Url(cursor));
+  } catch {
+    throw new LoreError("cursor is not valid; start again without cursor", { kind: "invalid_cursor" });
+  }
+  const c = parsed as Partial<CursorPayload>;
+  if (c.v !== 1 || typeof c.o !== "number" || typeof c.m !== "string" || typeof c.t !== "number" || c.o < 0) {
+    throw new LoreError("cursor is not valid; start again without cursor", { kind: "invalid_cursor" });
+  }
+  return { v: 1, o: c.o, m: c.m, t: c.t };
+}
+
+/** Remove quoted reply lines (leading ">"). Returns the text and how many lines were removed. */
+export function stripQuoted(body: string): { text: string; removed: number } {
+  let removed = 0;
+  const kept = body.split("\n").filter((line) => {
+    if (/^\s*>/.test(line)) {
+      removed += 1;
+      return false;
+    }
+    return true;
+  });
+  return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n"), removed };
+}
+
+/** Replace everything from the first `diff --git` line onward with a short marker. */
+export function stripDiff(body: string): { text: string; removed: number } {
+  const lines = body.split("\n");
+  const start = lines.findIndex((line) => line.startsWith("diff --git "));
+  if (start === -1) return { text: body, removed: 0 };
+  const removed = lines.length - start;
+  const kept = lines.slice(0, start).join("\n").trimEnd();
+  return { text: `${kept}\n[diff omitted: ${removed} lines; set include_diff=true to see it]`, removed };
+}
+
+function viewOf(index: number, message: ParsedLoreMessage): ThreadMessageView {
+  return {
+    index,
+    message_id: message.message_id,
+    in_reply_to: message.in_reply_to,
+    references: message.references,
+    date: message.date,
+    from: message.from,
+    sender: message.sender,
+    to: message.to,
+    cc: message.cc,
+    subject: message.subject,
+    mailing_list: message.mailing_list,
+    content_type: message.content_type,
+    transfer_encoding: message.transfer_encoding,
+    charset: message.charset,
+    body_decoding: message.body_decoding,
+    body_undecodable: message.body_undecodable,
+    body: null,
+    body_chars: 0,
+    body_truncated: false,
+    body_omitted_reason: null,
+    quoted_lines_omitted: 0,
+    diff_lines_omitted: 0,
+    original_body_available: message.message_id !== null
+  };
+}
+
+/**
+ * Build one page of a thread. `messages` must be in mbox (archive) order and must be the
+ * complete thread, so that offsets are stable across calls.
+ */
+export function buildThreadPage(
+  rootMessageId: string,
+  messages: ParsedLoreMessage[],
+  request: ThreadRequest
+): ThreadPage {
+  const total = messages.length;
+  let offset = request.offset;
+  if (request.cursor) {
+    const cursor = decodeCursor(request.cursor);
+    if (cursor.m !== rootMessageId) {
+      throw new LoreError("cursor belongs to a different thread; start again without cursor", { kind: "invalid_cursor" });
+    }
+    if (cursor.t !== total) {
+      throw new LoreError(
+        `thread changed since the cursor was issued (was ${cursor.t} messages, now ${total}); start again without cursor`,
+        { kind: "invalid_cursor" }
+      );
+    }
+    offset = cursor.o;
+  }
+  if (offset > total) {
+    throw new LoreError(`offset ${offset} is beyond the last message (total ${total})`, { kind: "invalid_input" });
+  }
+
+  const end = Math.min(total, offset + request.limit);
+  const hasMore = end < total;
+  const perMessageDefault = request.bodyMode === "full" ? THREAD_DEFAULTS.fullBodyChars : THREAD_DEFAULTS.previewBodyChars;
+  const perMessageLimit = request.maxBodyChars ?? perMessageDefault;
+  let budget = request.maxTotalChars ?? THREAD_DEFAULTS.maxTotalChars;
+
+  const views: ThreadMessageView[] = [];
+  let anyTruncated = false;
+
+  for (let i = offset; i < end; i += 1) {
+    const message = messages[i]!;
+    const view = viewOf(i, message);
+    if (message.body_undecodable) {
+      view.body_omitted_reason = "undecodable";
+      views.push(view);
+      anyTruncated = true;
+      continue;
+    }
+    if (request.bodyMode === "headers") {
+      view.body_omitted_reason = "headers_only";
+      views.push(view);
+      continue;
+    }
+
+    let text = message.body;
+    if (!request.includeQuoted) {
+      const stripped = stripQuoted(text);
+      text = stripped.text;
+      view.quoted_lines_omitted = stripped.removed;
+    }
+    if (!request.includeDiff) {
+      const stripped = stripDiff(text);
+      text = stripped.text;
+      view.diff_lines_omitted = stripped.removed;
+    }
+
+    if (budget <= 0) {
+      view.body_omitted_reason = "total_budget_exhausted";
+      view.body_truncated = text.length > 0;
+      views.push(view);
+      anyTruncated = true;
+      continue;
+    }
+
+    const allowed = Math.min(perMessageLimit, budget);
+    const truncated = text.length > allowed || message.body_truncated;
+    const shown = text.slice(0, allowed);
+    view.body = shown;
+    view.body_chars = shown.length;
+    view.body_truncated = truncated;
+    budget -= shown.length;
+    if (truncated) anyTruncated = true;
+    views.push(view);
+  }
+
+  const nextCursor = hasMore
+    ? encodeCursor({ o: end, m: rootMessageId, t: total })
+    : null;
+
+  return {
+    message_id: rootMessageId,
+    total_count: total,
+    offset,
+    returned_count: views.length,
+    has_more: hasMore,
+    next_cursor: nextCursor,
+    truncated: hasMore || anyTruncated,
+    body_mode: request.bodyMode,
+    messages: views
+  };
+}

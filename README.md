@@ -5,19 +5,19 @@ It deliberately does not mirror or index the archive. All search and message dat
 
 ## Tools
 
-- `lore_search`: Public Inbox Atom search (`?x=A&q=...&n=...&o=...`).
+- `lore_search`: Public Inbox Atom search. Free-form `query` plus structured filters `from`, `to`, `cc`, `subject`, `after`, `before` (mapped to `f:`, `t:`, `c:`, `s:`, `d:`). Pages with `limit` / `offset`; returns `has_more` and `next_offset`.
 - `lore_get_message`: fetches `/all/<Message-ID>/raw`, parses RFC 5322/MIME, and returns headers, decoded subject/addresses, body, and attachment metadata. Raw message text is included, capped at 100,000 characters.
-- `lore_get_thread`: fetches `/all/<Message-ID>/t.mbox.gz`, bounded-decompresses the mbox, and returns parsed messages in archive order.
+- `lore_get_thread`: fetches `/all/<Message-ID>/t.mbox.gz` and returns one page of messages in archive order. `body_mode` is `headers`, `preview` (default) or `full`; quoted replies and diffs are omitted unless requested; `max_body_chars` and `max_total_chars` bound the output; `next_cursor` continues the walk. Each message reports `body_decoding` and `body_undecodable`, so a withheld body is never returned as garbled text.
 
 `message_id` accepts either a raw Message-ID or an HTTPS URL on the exact host `lore.kernel.org`. Arbitrary URLs are never fetched. `list` is validated before it is used in the request path.
 
 ## Runtime limits
 
 - Upstream requests time out after 15 seconds.
-- Atom response: 2 MiB maximum.
+- Atom response: read as a stream; only the requested entries are kept, and each entry's `<content>` is cut to a short snippet. A 32 MiB stream cap bounds the worst case.
 - Raw message: 2 MiB maximum, with body and raw text independently clipped for tool output.
-- Thread mbox: 4 MiB compressed / 8 MiB decompressed maximum.
-- Thread output: first 40 messages, body limited to 40,000 characters per message.
+- Thread mbox: 4 MiB compressed / 8 MiB decompressed maximum (the whole thread must fit; see unresolved items).
+- Thread output: paged (default 10 messages per page, max 50); default body is a 1,000-character preview per message and a 60,000-character budget per page.
 - MIME parser nesting, headers, parts, forwarded-message nesting, and forwarded-address counts are bounded.
 
 These are application-level guardrails, not a substitute for testing against unusually large real-world patch threads. In particular, Workers has a 128 MiB isolate memory limit; do not raise the mbox limits casually.

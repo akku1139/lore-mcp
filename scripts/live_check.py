@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Call the deployed MCP endpoint for each case in the review and report what came back.
+
+Writes report.md. Each check records PASS/FAIL with the evidence it looked at.
+"""
+import json
+import os
+import re
+import urllib.request
+
+ENDPOINT = os.environ.get("ENDPOINT", "https://lore-mcp-ten.vercel.app/api/mcp")
+out = []
+results = []
+
+
+def log(s=""):
+    out.append(s)
+    print(s, flush=True)
+
+
+def rpc(method, params, rid):
+    body = json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode()
+    req = urllib.request.Request(ENDPOINT, data=body, method="POST", headers={
+        "content-type": "application/json", "accept": "application/json, text/event-stream"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        text = r.read().decode("utf-8", "replace")
+    m = re.search(r"^data: (.*)$", text, re.M)
+    return json.loads(m.group(1) if m else text)
+
+
+_id = [0]
+
+
+def call(name, args):
+    _id[0] += 1
+    resp = rpc("tools/call", {"name": name, "arguments": args}, _id[0])
+    result = resp.get("result", {})
+    text = result.get("content", [{}])[0].get("text", "")
+    if result.get("isError"):
+        kind = re.search(r"error_kind: (\S+)", text)
+        return {"error": True, "kind": kind.group(1) if kind else "?", "text": text}
+    return {"error": False, "data": json.loads(text)}
+
+
+def check(name, ok, evidence):
+    results.append((name, ok))
+    log(f"- {'PASS' if ok else 'FAIL'} **{name}** — {evidence}")
+
+
+log(f"# Live check against {ENDPOINT}")
+log("")
+
+# 1 / 2: MT6589 search that used to exceed 2 MiB
+r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": 3})
+check("1 search MT6589 linux-mediatek limit=3",
+      not r["error"] and r["data"]["count"] <= 3,
+      f"error={r.get('kind')} count={r.get('data', {}).get('count')} has_more={r.get('data', {}).get('has_more')}")
+
+r = call("lore_search", {"query": "MT6589 drm", "list": "dri-devel", "limit": 3})
+check("2 search 'MT6589 drm' dri-devel limit=3",
+      not r["error"], f"error={r.get('kind')} count={r.get('data', {}).get('count')}")
+
+# 3: person search by from
+r = call("lore_search", {"from": "takano32@gmail.com", "list": "linux-arm-kernel", "limit": 5})
+ok = not r["error"] and all("takano32" in (i["email"] or "") or "takano32" in (i["author"] or "")
+                            for i in r["data"]["items"]) if not r["error"] else False
+check("3 from=takano32@gmail.com on linux-arm-kernel",
+      ok, f"error={r.get('kind')} emails={[i['email'] for i in r.get('data', {}).get('items', [])]}")
+
+# cc filter (verified on linux-block)
+r = call("lore_search", {"cc": "akkun11.open@gmail.com", "list": "linux-block", "limit": 10})
+emails = [i["email"] for i in r.get("data", {}).get("items", [])] if not r["error"] else []
+check("cc=akkun11.open@gmail.com on linux-block includes Andreas reply",
+      any("hindborg" in (e or "") for e in emails), f"error={r.get('kind')} emails={emails}")
+
+# 4: CCF 35-patch thread, paging
+CCF = "20261013151734.3177690-1-akkun11.open@gmail.com"
+pages, cursor, ids = [], None, []
+for _ in range(10):
+    args = {"message_id": CCF, "limit": 10, "body_mode": "headers"}
+    if cursor:
+        args["cursor"] = cursor
+    r = call("lore_get_thread", args)
+    if r["error"]:
+        break
+    d = r["data"]
+    pages.append((d["offset"], d["returned_count"], d["has_more"]))
+    ids += [m["message_id"] for m in d["messages"]]
+    cursor = d["next_cursor"]
+    if not d["has_more"]:
+        break
+check("4 CCF thread: paging covers the whole thread without duplicates",
+      len(ids) == len(set(ids)) and len(ids) == pages[-1][0] + pages[-1][1] and pages[-1][2] is False,
+      f"pages(offset,returned,has_more)={pages} unique={len(set(ids))}")
+
+# 5: PowerVR RFC body controls
+POWERVR = "20261112-powervr-sgx-v1-0-c69b84bac011@telaak.dev"
+r = call("lore_get_thread", {"message_id": POWERVR, "limit": 50, "body_mode": "preview"})
+if not r["error"]:
+    d = r["data"]
+    max_body = max((len(m["body"] or "") for m in d["messages"]), default=0)
+    diff_marked = sum(1 for m in d["messages"] if "[diff omitted:" in (m["body"] or ""))
+    check("5 PowerVR RFC: preview bodies are capped and diffs omitted",
+          max_body <= 1000 and diff_marked > 0,
+          f"total={d['total_count']} max_body={max_body} messages_with_diff_marker={diff_marked} truncated={d['truncated']}")
+else:
+    check("5 PowerVR RFC", False, f"error={r.get('kind')}")
+
+# 6: rtw88 base64 thread
+RTW = "8ce23a574df64dc7bdacb6f286d79184@realtek.com"
+r = call("lore_get_thread", {"message_id": RTW, "limit": 50, "body_mode": "full"})
+if not r["error"]:
+    msgs = r["data"]["messages"]
+    heur = [m for m in msgs if m["body_decoding"] == "base64-heuristic"]
+    raw_b64 = [m for m in msgs if re.fullmatch(r"[A-Za-z0-9+/=\s]{64,}", m["body"] or "")]
+    check("6 rtw88 thread: undeclared Base64 body is decoded, no raw Base64 returned",
+          any("Hi Luka" in (m["body"] or "") for m in heur) and not raw_b64,
+          f"heuristic_decoded={len(heur)} raw_base64_bodies={len(raw_b64)} undecodable={sum(m['body_undecodable'] for m in msgs)}")
+else:
+    check("6 rtw88 thread", False, f"error={r.get('kind')}")
+
+# 7: rnull Applied notice: thread should show the Applied reply
+RNULL = "20261209122150.62736-1-akkun11.open@gmail.com"
+r = call("lore_get_thread", {"message_id": RNULL, "limit": 10, "body_mode": "full"})
+if not r["error"]:
+    applied = [m["message_id"] for m in r["data"]["messages"] if re.search(r"\bApplied\b", m["body"] or "")]
+    check("7 rnull SPDX thread contains an Applied notice", bool(applied), f"message_ids={applied}")
+else:
+    check("7 rnull thread", False, f"error={r.get('kind')}")
+
+# 8: error kinds
+r = call("lore_get_thread", {"message_id": CCF, "cursor": "bad-cursor"})
+check("8 invalid cursor -> invalid_cursor", r["error"] and r["kind"] == "invalid_cursor", f"kind={r.get('kind')}")
+r = call("lore_get_message", {"message_id": "does-not-exist-000@example.invalid", "include_raw": False})
+check("8 unknown Message-ID -> not_found", r["error"] and r["kind"] == "not_found", f"kind={r.get('kind')}")
+
+passed = sum(1 for _, ok in results if ok)
+log("")
+log(f"**{passed}/{len(results)} checks passed**")
+with open("report.md", "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")

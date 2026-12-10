@@ -16,19 +16,34 @@ export interface LoreSearchResult {
   limit: number;
   total: number | null;
   count: number;
+  has_more: boolean;
+  next_offset: number | null;
   items: LoreSearchItem[];
 }
+
+/** How the returned body was produced. */
+export type BodyDecoding = "as-is" | "base64-heuristic" | "undecodable";
 
 export interface ParsedLoreMessage {
   message_id: string | null;
   subject: string | null;
+  /** Original author (From). For B4 / list relays this may differ from the patch author. */
   from: unknown;
+  /** Raw Sender header; relays such as B4 set it to the mailing-list relay address. */
+  sender: string | null;
   to: unknown[];
   cc: unknown[];
   date: string | null;
   in_reply_to: string | null;
   references: string | null;
+  mailing_list: string | null;
   headers: Array<{ name: string; value: string }>;
+  content_type: string | null;
+  transfer_encoding: string | null;
+  charset: string | null;
+  body_decoding: BodyDecoding;
+  body_undecodable: boolean;
+  body_note: string | null;
   body: string;
   body_truncated: boolean;
   attachments: Array<{
@@ -42,9 +57,41 @@ export interface ParsedLoreMessage {
   raw_truncated?: boolean;
 }
 
+/**
+ * Error categories returned to the LLM so it can choose the next step:
+ * - invalid_input / invalid_cursor: change the arguments
+ * - not_found: check the Message-ID or list
+ * - response_too_large: narrow the query or use a smaller page
+ * - rate_limited / upstream_unavailable / timeout / network: may succeed on retry
+ * - upstream_blocked: bot protection; retrying the same request will not help
+ */
+export type LoreErrorKind =
+  | "invalid_input"
+  | "invalid_cursor"
+  | "not_found"
+  | "response_too_large"
+  | "rate_limited"
+  | "upstream_unavailable"
+  | "upstream_blocked"
+  | "timeout"
+  | "network"
+  | "parse_failed";
+
+const RETRYABLE: ReadonlySet<LoreErrorKind> = new Set<LoreErrorKind>([
+  "rate_limited",
+  "upstream_unavailable",
+  "timeout",
+  "network"
+]);
+
 export class LoreError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  readonly kind: LoreErrorKind;
+  readonly retryable: boolean;
+
+  constructor(message: string, options?: ErrorOptions & { kind?: LoreErrorKind }) {
     super(message, options);
     this.name = "LoreError";
+    this.kind = options?.kind ?? "invalid_input";
+    this.retryable = RETRYABLE.has(this.kind);
   }
 }

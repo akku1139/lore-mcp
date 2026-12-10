@@ -101,3 +101,115 @@ export function parseAtomFeed(xml: string): AtomFeed {
     items: entries.map(parseEntry)
   };
 }
+
+/** Raw (still HTML-escaped) characters kept from each entry's <content>; enough for a ~2000-char snippet. */
+export const ATOM_SNIPPET_RAW_CHARS = 8_000;
+
+const CONTENT_OPEN = "<content";
+const CONTENT_CLOSE = "</content>";
+const ENTRY_CLOSE = "</entry>";
+
+/**
+ * Incrementally reduces an Atom feed while it streams in:
+ * - keeps the feed header and entry metadata as-is,
+ * - keeps only the first ATOM_SNIPPET_RAW_CHARS of each <content> (lore puts the whole mail there),
+ * - stops right after the `maxEntries`-th entry, so the rest of the response is never read.
+ * The result is a well-formed feed containing at most `maxEntries` entries.
+ */
+export class AtomReducer {
+  private out = "";
+  private pending = "";
+  private inContent = false;
+  private contentSeen = 0;
+  private entriesSeen = 0;
+  private finished = false;
+  readonly maxEntries: number;
+  private readonly snippetRawChars: number;
+
+  constructor(maxEntries: number, snippetRawChars = ATOM_SNIPPET_RAW_CHARS) {
+    this.maxEntries = maxEntries;
+    this.snippetRawChars = snippetRawChars;
+  }
+
+  /** Feed decoded text. Returns true once `maxEntries` entries have been collected. */
+  push(text: string): boolean {
+    if (this.finished) return true;
+    this.pending += text;
+    while (!this.finished) {
+      if (!this.inContent) {
+        const start = this.pending.indexOf(CONTENT_OPEN);
+        if (start === -1) {
+          // Keep a tail in case the opening tag is split across chunks.
+          const keep = Math.min(this.pending.length, CONTENT_OPEN.length - 1);
+          this.emit(this.pending.slice(0, this.pending.length - keep));
+          this.pending = this.pending.slice(this.pending.length - keep);
+          break;
+        }
+        const gt = this.pending.indexOf(">", start);
+        if (gt === -1) {
+          this.emit(this.pending.slice(0, start));
+          this.pending = this.pending.slice(start);
+          break;
+        }
+        this.emit(this.pending.slice(0, gt + 1));
+        this.pending = this.pending.slice(gt + 1);
+        this.inContent = true;
+        this.contentSeen = 0;
+      } else {
+        const end = this.pending.indexOf(CONTENT_CLOSE);
+        const payloadEnd = end === -1 ? this.pending.length - (CONTENT_CLOSE.length - 1) : end;
+        if (payloadEnd > 0) {
+          const payload = this.pending.slice(0, payloadEnd);
+          const room = Math.max(0, this.snippetRawChars - this.contentSeen);
+          let keptText = payload.slice(0, room);
+          if (keptText.length < payload.length) {
+            // Do not cut an HTML entity in half.
+            const amp = keptText.lastIndexOf("&");
+            if (amp !== -1 && keptText.indexOf(";", amp) === -1) keptText = keptText.slice(0, amp);
+          }
+          this.emit(keptText);
+          this.contentSeen += payload.length;
+          this.pending = this.pending.slice(payloadEnd);
+        }
+        if (end === -1) break;
+        this.emit(CONTENT_CLOSE);
+        this.pending = this.pending.slice(CONTENT_CLOSE.length);
+        this.inContent = false;
+      }
+    }
+    return this.finished;
+  }
+
+  private emit(text: string): void {
+    let pos = 0;
+    while (!this.finished) {
+      const i = text.indexOf(ENTRY_CLOSE, pos);
+      if (i === -1) break;
+      this.entriesSeen += 1;
+      pos = i + ENTRY_CLOSE.length;
+      if (this.entriesSeen === this.maxEntries) {
+        this.out += text.slice(0, pos);
+        this.finished = true;
+        return;
+      }
+    }
+    if (!this.finished) this.out += text;
+  }
+
+  /** Reduced XML. Call after the stream ended or push() returned true. */
+  finish(): string {
+    if (this.finished) return `${this.out}</feed>`;
+    return this.out + this.pending;
+  }
+
+  get entries(): number {
+    return this.entriesSeen;
+  }
+}
+
+/** Synchronous helper (used by tests and small in-memory bodies). */
+export function reduceAtomXml(xml: string, maxEntries: number, snippetRawChars = ATOM_SNIPPET_RAW_CHARS): string {
+  const reducer = new AtomReducer(maxEntries, snippetRawChars);
+  reducer.push(xml);
+  return reducer.finish();
+}

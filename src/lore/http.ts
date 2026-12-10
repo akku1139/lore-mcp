@@ -1,5 +1,5 @@
 import { REQUEST_TIMEOUT_MS, USER_AGENT } from "./limits";
-import { LoreError } from "./types";
+import { LoreError, type LoreErrorKind } from "./types";
 
 /** How much of an upstream response body is included in an error report. */
 export const ERROR_BODY_PREVIEW_BYTES = 4_096;
@@ -36,6 +36,7 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
     const timedOut = controller.signal.aborted;
     throw new LoreError(
       formatUpstreamReport({
+        kind: timedOut ? "timeout" : "network",
         label: timedOut ? "lore request timed out" : "lore request failed before a response was received",
         requestUrl: url.toString(),
         elapsedMs,
@@ -44,7 +45,7 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
           ? `No response within ${REQUEST_TIMEOUT_MS} ms. lore.kernel.org may be slow or unreachable from this worker.`
           : "The connection failed before any HTTP status was received (DNS, TLS, reset, or network error)."
       }),
-      { cause: error }
+      { cause: error, kind: timedOut ? "timeout" : "network" }
     );
   }
 }
@@ -99,7 +100,7 @@ export async function readStreamWithLimit(
   maximumBytes: number,
   label: string
 ): Promise<Uint8Array> {
-  if (!stream) throw new LoreError(`${label}: response body is empty`);
+  if (!stream) throw new LoreError(`${label}: response body is empty`, { kind: "upstream_unavailable" });
 
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -111,7 +112,7 @@ export async function readStreamWithLimit(
       total += value.byteLength;
       if (total > maximumBytes) {
         await reader.cancel("response size limit exceeded");
-        throw new LoreError(`${label}: response exceeded ${maximumBytes} bytes`);
+        throw new LoreError(`${label}: response exceeded ${maximumBytes} bytes`, { kind: "response_too_large" });
       }
       chunks.push(value);
     }
@@ -190,7 +191,17 @@ function formatHeaders(headers: Headers): string {
   return lines.length > 0 ? lines.join("\n") : "  (none)";
 }
 
+/** Map an upstream HTTP status to an error kind the LLM can act on. */
+export function kindForStatus(status: number, bodyLooksLikeHtml: boolean): LoreErrorKind {
+  if (status === 404) return "not_found";
+  if (status === 429) return "rate_limited";
+  if (status === 403) return "upstream_blocked";
+  if (status >= 500) return "upstream_unavailable";
+  return bodyLooksLikeHtml ? "upstream_blocked" : "upstream_unavailable";
+}
+
 export interface UpstreamReport {
+  kind?: LoreErrorKind | undefined;
   label: string;
   requestUrl: string;
   finalUrl?: string | undefined;
@@ -251,6 +262,7 @@ export async function assertUsableResponse(response: Response, label: string, re
     const bodyIsHtml = looksLikeHtml(response, body.bytes);
     throw new LoreError(
       formatUpstreamReport({
+        kind: kindForStatus(response.status, bodyIsHtml),
         label: `${label} failed with HTTP ${response.status}`,
         requestUrl,
         finalUrl: redirected,
@@ -260,7 +272,8 @@ export async function assertUsableResponse(response: Response, label: string, re
         elapsedMs,
         body,
         hint: hintForStatus(response.status, response.headers, bodyIsHtml)
-      })
+      }),
+      { kind: kindForStatus(response.status, bodyIsHtml) }
     );
   }
 
@@ -270,6 +283,7 @@ export async function assertUsableResponse(response: Response, label: string, re
     const body = await readPreview(response, ERROR_BODY_PREVIEW_BYTES);
     throw new LoreError(
       formatUpstreamReport({
+        kind: "upstream_blocked",
         label: `${label} returned an HTML page instead of data (HTTP ${response.status})`,
         requestUrl,
         finalUrl: redirected,
@@ -279,7 +293,8 @@ export async function assertUsableResponse(response: Response, label: string, re
         elapsedMs,
         body,
         hint: htmlHint
-      })
+      }),
+      { kind: "upstream_blocked" }
     );
   }
 }
@@ -296,7 +311,7 @@ export async function checkedResponseBytes(
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
     try { await response.body?.cancel(); } catch { /* best-effort cancellation */ }
-    throw new LoreError(`${label}: Content-Length exceeds ${maximumBytes} bytes`);
+    throw new LoreError(`${label}: Content-Length exceeds ${maximumBytes} bytes`, { kind: "response_too_large" });
   }
   return readStreamWithLimit(response.body, maximumBytes, label);
 }
