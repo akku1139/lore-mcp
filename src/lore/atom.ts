@@ -120,7 +120,8 @@ export class AtomReducer {
   private out = "";
   private pending = "";
   private inContent = false;
-  private contentSeen = 0;
+  private contentBuf = "";
+  private contentFlushed = false;
   private entriesSeen = 0;
   private finished = false;
   readonly maxEntries: number;
@@ -154,30 +155,44 @@ export class AtomReducer {
         this.emit(this.pending.slice(0, gt + 1));
         this.pending = this.pending.slice(gt + 1);
         this.inContent = true;
-        this.contentSeen = 0;
+        this.contentBuf = "";
+        this.contentFlushed = false;
       } else {
         const end = this.pending.indexOf(CONTENT_CLOSE);
         const payloadEnd = end === -1 ? this.pending.length - (CONTENT_CLOSE.length - 1) : end;
         if (payloadEnd > 0) {
           const payload = this.pending.slice(0, payloadEnd);
-          const room = Math.max(0, this.snippetRawChars - this.contentSeen);
-          let keptText = payload.slice(0, room);
-          if (keptText.length < payload.length) {
-            // Do not cut an HTML entity in half.
-            const amp = keptText.lastIndexOf("&");
-            if (amp !== -1 && keptText.indexOf(";", amp) === -1) keptText = keptText.slice(0, amp);
-          }
-          this.emit(keptText);
-          this.contentSeen += payload.length;
           this.pending = this.pending.slice(payloadEnd);
+          if (!this.contentFlushed) {
+            const room = this.snippetRawChars - this.contentBuf.length;
+            if (room > 0) this.contentBuf += payload.slice(0, room);
+            if (this.contentBuf.length >= this.snippetRawChars) this.flushContent();
+          }
         }
         if (end === -1) break;
+        if (!this.contentFlushed) this.flushContent();
         this.emit(CONTENT_CLOSE);
         this.pending = this.pending.slice(CONTENT_CLOSE.length);
         this.inContent = false;
       }
     }
     return this.finished;
+  }
+
+  /**
+   * Replace the kept part of a <content> with plain text: XHTML mail bodies contain nested
+   * elements, and cutting them mid-element would leave malformed XML that swallows later entries.
+   */
+  private flushContent(): void {
+    let text = this.contentBuf;
+    const lastOpen = text.lastIndexOf("<");
+    if (lastOpen > text.lastIndexOf(">")) text = text.slice(0, lastOpen);
+    text = text.replace(/<[^>]*>/g, "");
+    const amp = text.lastIndexOf("&");
+    if (amp !== -1 && text.indexOf(";", amp) === -1) text = text.slice(0, amp);
+    this.emit(text);
+    this.contentBuf = "";
+    this.contentFlushed = true;
   }
 
   private emit(text: string): void {

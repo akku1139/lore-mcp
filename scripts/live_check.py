@@ -67,6 +67,11 @@ ok = not r["error"] and all("takano32" in (i["email"] or "") or "takano32" in (i
 check("3 from=takano32@gmail.com on linux-arm-kernel",
       ok, f"error={r.get('kind')} emails={[i['email'] for i in r.get('data', {}).get('items', [])]}")
 
+# search snippets must not be empty for XHTML bodies (regression: nested markup was dropped)
+r = call("lore_search", {"from": "takano32@gmail.com", "list": "linux-arm-kernel", "limit": 3})
+snips = [len(i["snippet"]) for i in r.get("data", {}).get("items", [])] if not r["error"] else []
+check("search snippets are non-empty", bool(snips) and all(n > 0 for n in snips), f"snippet_lengths={snips}")
+
 # cc filter (verified on linux-block)
 r = call("lore_search", {"cc": "akkun11.open@gmail.com", "list": "linux-block", "limit": 10})
 emails = [i["email"] for i in r.get("data", {}).get("items", [])] if not r["error"] else []

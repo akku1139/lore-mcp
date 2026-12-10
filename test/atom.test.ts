@@ -47,3 +47,27 @@ describe("Atom reducer", () => {
     expect(feed.items[0]!.snippet).toMatch(/^(a&)+a?$/); // no half-cut entity left behind
   });
 });
+
+describe("XHTML content (as lore sends it)", () => {
+  it("keeps every entry when a huge XHTML body is cut mid-element", () => {
+    const hugePre = "<pre style=\"white-space:pre-wrap\">" + "line of log output\n".repeat(400_000) + "</pre>";
+    const xhtml = (inner: string) => `<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">${inner}</div></content>`;
+    const entry = (i: number, inner: string) =>
+      `<entry><title>t${i}</title><link href="https://lore.kernel.org/all/m${i}@x/"/><id>urn:${i}</id><updated>2026-12-10T00:00:00Z</updated>${xhtml(inner)}</entry>`;
+    const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><title>s</title>${entry(1, hugePre)}${entry(2, "<pre>Hi Joe,\n\nthanks</pre>")}${entry(3, "x")}</feed>`;
+    const reduced = reduceAtomXml(xml, 2);
+    expect(reduced.length).toBeLessThan(20_000);
+    const feed = parseAtomFeed(reduced);
+    expect(feed.items.map((i) => i.subject)).toEqual(["t1", "t2"]);
+    expect(feed.items[0]!.snippet.startsWith("line of log output")).toBe(true);
+    expect(feed.items[1]!.snippet).toContain("Hi Joe");
+  });
+
+  it("returns a non-empty snippet for every entry of a real XHTML page", () => {
+    const xml = td.decode(fixture("search-takano32-from.atom"));
+    const feed = parseAtomFeed(reduceAtomXml(xml, 5));
+    expect(feed.items.length).toBe(5);
+    expect(feed.items.every((i) => i.snippet.length > 0)).toBe(true);
+    expect(feed.items[0]!.snippet).toContain("Hi Joe");
+  });
+});
