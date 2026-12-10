@@ -153,6 +153,33 @@ export function mentionedPatchNumbers(lines: string[]): number[] {
   return [...out];
 }
 
+/** One "[NN/TT] subject" line of an applied notice, with the commit line that follows it. */
+export interface AppliedEntry {
+  index: number;
+  total: number;
+  subject: string;
+  commit: string | null;
+}
+
+export function appliedListOf(lines: string[]): AppliedEntry[] {
+  const out: AppliedEntry[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = /^\s*\[(\d+)\/(\d+)\]\s*(.+?)\s*$/.exec(lines[i]!);
+    if (!m) continue;
+    let commit: string | null = null;
+    for (let j = i + 1; j <= i + 2 && j < lines.length; j += 1) {
+      if (/^\s*\[\d+\/\d+\]/.test(lines[j]!)) break;
+      const c = /commit:?\s*([0-9a-f]{40})\b/i.exec(lines[j]!);
+      if (c) {
+        commit = c[1]!;
+        break;
+      }
+    }
+    out.push({ index: Number(m[1]), total: Number(m[2]), subject: m[3]!, commit });
+  }
+  return out;
+}
+
 export interface ThreadRecord {
   index: number;
   message_id: string | null;
@@ -172,6 +199,7 @@ export interface ThreadRecord {
   body_undecodable: boolean;
   trailers: Trailer[];
   verdicts: VerdictHit[];
+  applied_list: AppliedEntry[];
   mentioned_patch_numbers: number[];
   questions: string[];
 }
@@ -215,6 +243,7 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
     body_undecodable: message.body_undecodable,
     trailers: trailersOf(lines),
     verdicts: hitsOf(lines),
+    applied_list: appliedListOf(lines),
     mentioned_patch_numbers: mentionedPatchNumbers(lines),
     questions: lines.filter((l) => !isDiffLine(l) && /\?\s*$/.test(l.trim())).map((l) => l.trim().slice(0, 200))
   };

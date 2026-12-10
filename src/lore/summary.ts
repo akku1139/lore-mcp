@@ -1,5 +1,7 @@
 import type { ThreadRecord } from "./records";
+import { parseSubject } from "./records";
 import type { SeriesResult } from "./series";
+import type { PatchStatus } from "./status";
 
 export const SUMMARY_LIMITS = { timeline: 200, participants: 50, decisions: 50, questions: 30 } as const;
 
@@ -23,8 +25,11 @@ export interface ThreadSummary {
     from: string;
     date: string | null;
     question: string;
-    /** "open": no later reply. "possibly_answered": a later message from someone else decides or names the asker. */
-    state: "open" | "possibly_answered";
+    /**
+     * "open": the patch it concerns is not applied. "possibly_answered": the patch it concerns is applied
+     * (see evidence_message_id). "unknown": no patch can be matched, so nothing is claimed either way.
+     */
+    state: "open" | "possibly_answered" | "unknown";
     evidence_message_id: string | null;
   }>;
   open_questions_truncated: boolean;
@@ -35,10 +40,19 @@ function who(r: ThreadRecord): string {
   return r.from_email || r.from_name;
 }
 
-function mentionsPerson(lines: string[], asker: ThreadRecord): boolean {
-  const text = lines.join("\n").toLowerCase();
-  if (asker.from_email && text.includes(asker.from_email.toLowerCase())) return true;
-  return asker.from_name.length > 3 && text.includes(asker.from_name.toLowerCase());
+/**
+ * The patch a message is about: the patch it replies to, or the only patch with the same subject.
+ * Returns null when the match is missing or ambiguous.
+ */
+function patchOwnerOf(r: ThreadRecord, statuses: PatchStatus[]): PatchStatus | null {
+  if (r.in_reply_to) {
+    const direct = statuses.find((p) => p.message_id === r.in_reply_to);
+    if (direct) return direct;
+  }
+  const clean = r.subject_info.clean.toLowerCase();
+  if (!clean) return null;
+  const same = statuses.filter((p) => (p.subject ? parseSubject(p.subject).clean.toLowerCase() : "") === clean);
+  return same.length === 1 ? same[0]! : null;
 }
 
 function kindOf(r: ThreadRecord): TimelineKind {
@@ -54,7 +68,12 @@ function kindOf(r: ThreadRecord): TimelineKind {
  * Summarise a thread from its parsed records (archive order). Nothing is inferred beyond what the
  * messages state; every decision and open question carries the Message-ID it came from.
  */
-export function summarizeThread(records: ThreadRecord[], series: SeriesResult, rootMessageId: string | null): ThreadSummary {
+export function summarizeThread(
+  records: ThreadRecord[],
+  series: SeriesResult,
+  rootMessageId: string | null,
+  statuses: PatchStatus[] = []
+): ThreadSummary {
   const notes: string[] = [];
   const first = records[0] ?? null;
   const last = records[records.length - 1] ?? null;
@@ -90,25 +109,34 @@ export function summarizeThread(records: ThreadRecord[], series: SeriesResult, r
     }))
   );
 
-  // A direct reply from someone else closes a question. Without one, a later message from someone
-  // else that records a decision, or that names the asker, makes it "possibly_answered": the
-  // answer often sits on the patch rather than in a reply (b4 "Applied, thanks!" does this).
+  // A direct reply from someone else closes a question. Otherwise the question is judged by the patch
+  // it concerns: if that patch is applied, it is possibly answered (the applied notice is the evidence);
+  // if it is not, it is open; if no patch can be matched, the state is unknown rather than guessed.
   const openQuestions: ThreadSummary["open_questions"] = [];
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null) continue;
     const later = records.filter((s) => s.index > r.index && s.from_email !== r.from_email);
     if (later.some((s) => s.in_reply_to === r.message_id)) continue;
-    const decider = later.find((s) => s.verdicts.length > 0) ?? null;
-    const namer = later.find((s) => mentionsPerson(s.own_lines, r)) ?? null;
-    const evidence = decider ?? namer;
+
+    const owner = patchOwnerOf(r, statuses);
+    let state: "open" | "possibly_answered" | "unknown";
+    let evidence: string | null = null;
+    if (!owner) {
+      state = "unknown";
+    } else if (owner.state === "applied" || owner.state === "possibly_applied") {
+      state = "possibly_answered";
+      evidence = owner.applied?.source_message_id ?? null;
+    } else {
+      state = "open";
+    }
     for (const question of r.questions) {
       openQuestions.push({
         message_id: r.message_id,
         from: who(r),
         date: r.date,
         question,
-        state: evidence ? "possibly_answered" : "open",
-        evidence_message_id: evidence?.message_id ?? null
+        state,
+        evidence_message_id: evidence
       });
     }
   }

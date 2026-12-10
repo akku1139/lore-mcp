@@ -38,26 +38,59 @@ describe("applied commit", () => {
   });
 });
 
-describe("open questions", () => {
-  const asker = recordOf(0, msg("q@x", ["Andreas", "a@x.org"], "Re: [PATCH] foo", "@Jens can you pick this up?"));
-  const applied = (fromName: string, fromAddr: string, body: string) =>
-    recordOf(1, msg("d@x", [fromName, fromAddr], "Re: [PATCH] foo", body, "p@x"));
+describe("open questions are judged by the patch they concern", () => {
+  const patch = msg("p@x", ["Dev", "dev@x.org"], "[PATCH 1/1] foo: fix bar", "Fix bar.\n\nSigned-off-by: Dev <dev@x.org>");
+  const question = (inReplyTo: string | null, subject = "Re: [PATCH 1/1] foo: fix bar") =>
+    msg("q@x", ["Andreas", "a@x.org"], subject, "@Jens can you pick this up?", inReplyTo);
+  const notice = (body: string) => msg("n@x", ["Jens", "j@x.org"], "Re: [PATCH 1/1] foo: fix bar", body, "p@x");
 
-  it("is possibly_answered when a later maintainer message records the decision", () => {
-    const records = [asker, applied("Jens", "j@x.org", "Applied, thanks!")];
-    const s = summarizeThread(records, buildSeries([], null), "q@x");
-    expect(s.open_questions).toEqual([expect.objectContaining({ state: "possibly_answered", evidence_message_id: "d@x" })]);
+  function summaryOf(messages: ParsedLoreMessage[], questionRecordIndex = 1) {
+    const records = messages.map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "p@x");
+    const statuses = patchStatusesOf(records, series, null).patches;
+    return summarizeThread(records, series, "p@x", statuses).open_questions.filter((q) => q.message_id === "q@x" || questionRecordIndex >= 0);
+  }
+
+  it("is possibly_answered when the patch it concerns is applied", () => {
+    const q = summaryOf([patch, question("p@x"), notice("Applied, thanks!\n\n[1/1] foo: fix bar\ncommit: " + "a".repeat(40))]);
+    expect(q[0]).toMatchObject({ state: "possibly_answered", evidence_message_id: "n@x" });
   });
 
-  it("is open when nothing later responds", () => {
-    const s = summarizeThread([asker], buildSeries([], null), "q@x");
-    expect(s.open_questions).toEqual([expect.objectContaining({ state: "open", evidence_message_id: null })]);
+  it("is open when the patch it concerns is not applied", () => {
+    const q = summaryOf([patch, question("p@x")]);
+    expect(q[0]).toMatchObject({ state: "open", evidence_message_id: null });
+  });
+
+  it("is unknown when no patch can be matched, rather than guessed", () => {
+    const q = summaryOf([question(null, "Re: something else entirely")]);
+    expect(q[0]).toMatchObject({ state: "unknown", evidence_message_id: null });
   });
 
   it("is closed by a direct reply from someone else", () => {
-    const reply = recordOf(1, msg("r@x", ["Jens", "j@x.org"], "Re: [PATCH] foo", "Yes, I will look.", "q@x"));
-    const s = summarizeThread([asker, reply], buildSeries([], null), "q@x");
-    expect(s.open_questions).toEqual([]);
+    const reply = msg("r@x", ["Jens", "j@x.org"], "Re: [PATCH 1/1] foo: fix bar", "Yes, I will look.", "q@x");
+    const q = summaryOf([patch, question("p@x"), reply]);
+    expect(q).toEqual([]);
+  });
+});
+
+describe("applied notice lists", () => {
+  it("applies a patch from a [NN/TT] line only when number and subject match", () => {
+    const sha = "c".repeat(40);
+    const patchA = msg("a@x", ["Dev", "d@x"], "[PATCH 1/2] clk: fix one", "one");
+    const patchB = msg("b@x", ["Dev", "d@x"], "[PATCH 2/2] clk: fix two", "two");
+    const cover = msg("c@x", ["Dev", "d@x"], "[PATCH 0/2] clk: fixes", "cover");
+    const notice = msg("n@x", ["Jens", "j@x"], "Re: [PATCH 0/2] clk: fixes",
+      `Applied to clk-next, thanks!\n\n[1/2] clk: fix one\n        commit: ${sha}\n[2/2] clk: a different title\n        commit: ${"d".repeat(40)}`,
+      "c@x");
+    const records = [cover, patchA, patchB, notice].map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "a@x");
+    const report = patchStatusesOf(records, series, null).patches;
+    const one = report.find((p) => p.index === 1)!;
+    const two = report.find((p) => p.index === 2)!;
+    expect(one.state).toBe("applied");
+    expect(one.applied?.commit).toBe(sha);
+    expect(one.listed_in_applied_notice).toBe(true);
+    expect(two.state).toBe("possibly_applied");
   });
 });
 
@@ -98,4 +131,18 @@ describe("large mailbox", () => {
     expect(kept).toBeGreaterThan(0);
     void MboxScanner;
   }, 60_000);
+});
+
+describe("CCF partial application on real data", () => {
+  it("applies the 30 listed patches and leaves 15, 30, 32, 33, 34 unapplied", async () => {
+    const records = (await threadFixture("ccf-35-patch.mbox.gz")).map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "20261013151734.3177690-1-akkun11.open@gmail.com");
+    const report = patchStatusesOf(records, series, records.find((r) => r.subject_info.index === 0) ?? null);
+    const applied = report.patches.filter((p) => p.state === "applied").map((p) => p.index);
+    const notApplied = report.patches.filter((p) => p.state !== "applied").map((p) => p.index);
+    expect(applied).toEqual([1,2,3,4,5,6,7,8,9,10,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,27,28,29,31,35]);
+    expect(notApplied).toEqual([15,30,32,33,34]);
+    expect(report.patches.find((p) => p.index === 1)!.applied?.commit).toBe("3c764a2e704fad616a96bcba09290fcd4344caeb");
+    expect(report.patches.find((p) => p.index === 15)!.listed_in_applied_notice).toBe(false);
+  });
 });

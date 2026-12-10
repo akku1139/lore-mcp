@@ -247,10 +247,13 @@ export function createServer(): McpServer {
     async ({ message_id }) => {
       try {
         const { messageId, records, target } = await loadWithTarget(message_id);
-        const series = target && target.subject_info.isPatch
-          ? buildSeries(records, messageId)
-          : buildSeries([], null);
-        return toolJson(summarizeThread(records, series, messageId));
+        // The series is taken from the message itself if it is a patch, otherwise from the thread's first patch.
+        const anchor = target && target.subject_info.isPatch
+          ? messageId
+          : records.find((r) => r.subject_info.isPatch)?.message_id ?? null;
+        const series = anchor ? buildSeries(records, anchor) : buildSeries([], null);
+        const statuses = series.is_series ? patchStatusesOf(records, series, coverOf(records, series.version)).patches : [];
+        return toolJson(summarizeThread(records, series, messageId, statuses));
       } catch (error) {
         return toolError(error);
       }

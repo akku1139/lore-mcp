@@ -13,8 +13,25 @@ export type PatchState =
   | "posted"
   | "unknown";
 
-/** How a message was tied to this patch. Series-wide replies never count as direct evidence. */
-export type Attribution = "direct_reply" | "subject_match" | "series_reply";
+/**
+ * How a message was tied to this patch:
+ * - direct_reply / subject_match: a reply about this patch
+ * - applied_list: a "[NN/TT] subject" line plus commit in an applied notice (matched by number and subject)
+ * - series_reply: a series-wide reply (only ever used for series_evidence)
+ */
+export type Attribution = "direct_reply" | "subject_match" | "applied_list" | "series_reply";
+
+/** Normalise a subject for comparison: lower case, single spaces, no trailing dots. */
+function subjectKey(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim();
+}
+
+function sameSubject(a: string, b: string): boolean {
+  const x = subjectKey(a);
+  const y = subjectKey(b);
+  if (x.length === 0 || y.length === 0) return false;
+  return x === y || x.startsWith(y.slice(0, 40)) || y.startsWith(x.slice(0, 40));
+}
 
 export interface StatusEvidence {
   state: PatchState;
@@ -43,6 +60,11 @@ export interface PatchStatus {
   /** Every state supported by evidence. */
   states: PatchState[];
   applied: { commit: string | null; branch: string | null; source_message_id: string | null } | null;
+  /**
+   * true: an applied notice in the thread lists this patch; false: a notice exists but does not list it;
+   * null: no applied notice with a per-patch list exists in the thread.
+   */
+  listed_in_applied_notice: boolean | null;
   reviews: ReviewTag[];
   superseded_by: string | null;
   evidence: StatusEvidence[];
@@ -99,7 +121,7 @@ export function patchStatusesOf(
     if (!patchRecord) {
       return {
         index: patch.index, version: patch.version, subject: patch.subject, message_id: patch.message_id,
-        state: "unknown" as const, states: ["unknown"] as PatchState[], applied: null, reviews, superseded_by: null, evidence,
+        state: "unknown" as const, states: ["unknown"] as PatchState[], applied: null, listed_in_applied_notice: null, reviews, superseded_by: null, evidence,
         notes: ["patch message not found in the thread"]
       };
     }
@@ -146,6 +168,32 @@ export function patchStatusesOf(
       }
     }
 
+    // Applied notices with a "[NN/TT] subject" list: match each line to this patch by number and subject.
+    const listed: boolean | null = (() => {
+      const notices = records.filter((r) => r.applied_list.length > 0);
+      if (notices.length === 0) return null;
+      let found = false;
+      for (const notice of notices) {
+        for (const entry of notice.applied_list) {
+          if (entry.index !== patch.index) continue;
+          if (entry.total !== null && series.total !== null && entry.total !== series.total) continue;
+          found = true;
+          const matches = sameSubject(entry.subject, patchRecord.subject_info.clean);
+          evidence.push({
+            state: matches ? "applied" : "possibly_applied",
+            attribution: "applied_list",
+            message_id: notice.message_id,
+            from: notice.from_email || notice.from_name,
+            date: notice.date,
+            line: `[${entry.index}/${entry.total}] ${entry.subject}`,
+            commit: entry.commit,
+            branch: null
+          });
+        }
+      }
+      return found;
+    })();
+
     // Superseded: a later version of the same patch (same index and total) exists in the thread.
     const newer = records.find((r) =>
       r.subject_info.isPatch && r.subject_info.index === patch.index &&
@@ -161,10 +209,10 @@ export function patchStatusesOf(
     if (states.size === 0) states.add("posted");
 
     const appliedEvidence = evidence.find((e) => e.state === "applied") ?? evidence.find((e) => e.state === "possibly_applied") ?? null;
-    const applied = appliedEvidence && (appliedEvidence.state === "applied" || appliedEvidence.state === "possibly_applied")
+    const applied = appliedEvidence
       ? {
-          commit: evidence.find((e) => e.commit)?.commit ?? null,
-          branch: evidence.find((e) => e.branch)?.branch ?? null,
+          commit: appliedEvidence.commit ?? evidence.find((e) => e.commit)?.commit ?? null,
+          branch: appliedEvidence.branch ?? evidence.find((e) => e.branch)?.branch ?? null,
           source_message_id: appliedEvidence.message_id
         }
       : null;
@@ -178,6 +226,7 @@ export function patchStatusesOf(
       state,
       states: PRIORITY.filter((s) => states.has(s)),
       applied,
+      listed_in_applied_notice: listed,
       reviews,
       superseded_by: supersededBy,
       evidence,

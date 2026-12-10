@@ -239,6 +239,32 @@ if not r["error"]:
 else:
     check("11 summary questions", False, f"error={r.get('kind')}")
 
+# 12: partial application, per patch
+r = call("lore_get_patch_status", {"message_id": "20261013151734.3177690-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    by = {p["index"]: p for p in r["data"]["patches"]}
+    applied = sorted(i for i, p in by.items() if p["state"] == "applied")
+    expected = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,27,28,29,31,35]
+    check("12 CCF: listed patches applied per patch, unlisted ones not",
+          applied == expected and by[15]["state"] != "applied" and by[15]["listed_in_applied_notice"] is False,
+          f"applied={len(applied)} patch15={by[15]['state']} listed={by[15]['listed_in_applied_notice']}")
+    check("12 CCF: applied patches carry their commit",
+          by[1]["applied"] and by[1]["applied"]["commit"] == "3c764a2e704fad616a96bcba09290fcd4344caeb",
+          f"commit={by[1]['applied'] and by[1]['applied']['commit']}")
+else:
+    check("12 CCF partial", False, f"error={r.get('kind')}")
+
+r = call("lore_get_thread_summary", {"message_id": "20261013151734.3177690-1-akkun11.open@gmail.com"})
+if not r["error"]:
+    states = {}
+    for q in r["data"]["open_questions"]:
+        states[q["state"]] = states.get(q["state"], 0) + 1
+    check("12 CCF open questions are judged per patch (not all possibly_answered)",
+          len(states) >= 1 and not (states.keys() == {"possibly_answered"} and r["data"]["open_questions_truncated"] is False and len(r["data"]["open_questions"]) > 1),
+          f"states={states} truncated={r['data']['open_questions_truncated']}")
+else:
+    check("12 CCF questions", False, f"error={r.get('kind')}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")
