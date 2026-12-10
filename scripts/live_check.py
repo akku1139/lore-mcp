@@ -139,6 +139,31 @@ check("8 invalid cursor -> invalid_cursor", r["error"] and r["kind"] == "invalid
 r = call("lore_get_message", {"message_id": "does-not-exist-000@example.invalid", "include_raw": False})
 check("8 unknown Message-ID -> not_found", r["error"] and r["kind"] == "not_found", f"kind={r.get('kind')}")
 
+# 9: review items
+r = call("lore_search", {"query": "zzqqxxnosuchsubject12345", "list": "linux-mediatek", "limit": 3})
+check("9 empty search is a normal empty result",
+      not r["error"] and r["data"]["count"] == 0 and r["data"]["items"] == [],
+      f"error={r.get('kind')} count={r.get('data', {}).get('count')}")
+
+r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": 3, "offset": 100000})
+check("9 offset past the end is an empty result",
+      not r["error"] and r["data"]["count"] == 0, f"error={r.get('kind')} count={r.get('data', {}).get('count')}")
+
+counts = []
+for limit, offset in [(3, 0), (2, 1), (2, 2)]:
+    r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": limit, "offset": offset})
+    counts.append(r.get("data", {}).get("count") if not r["error"] else r.get("kind"))
+check("9 MT6589 page sizes match the limit", counts == [3, 2, 2], f"counts for (3,0),(2,1),(2,2)={counts}")
+
+r = call("lore_get_thread", {"message_id": "looks-like-cursor-abcdefghijklmnopqrstuvwxyz0123"})
+check("9 cursor passed as message_id gives invalid_input with guidance",
+      r["error"] and r["kind"] == "invalid_input" and "cursor argument" in r["text"], f"kind={r.get('kind')}")
+
+r = call("lore_search", {"after": "2026-12-10", "before": "2026-12-10", "list": "linux-block", "limit": 20})
+days = sorted({i["updated"][:10] for i in r.get("data", {}).get("items", [])}) if not r["error"] else []
+check("9 single-day d: range returns only that day (Atom updated)",
+      not r["error"] and days == ["2026-12-10"], f"error={r.get('kind')} days={days}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")

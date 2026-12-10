@@ -6,7 +6,7 @@ import { LoreError } from "./types";
  *   to      -> t:   (To)
  *   cc      -> c:   (Cc; public-inbox indexes Cc as XCC and it returns Cc matches only)
  *   subject -> s:
- *   after / before -> d:YYYY-MM-DD..YYYY-MM-DD (inclusive day range)
+ *   after / before -> d:YYYYMMDD..YYYYMMDD (explicit range; inclusive days)
  * Free-form `query` is passed through unchanged, so Xapian syntax keeps working.
  */
 export interface SearchFilters {
@@ -69,7 +69,9 @@ export function buildSearchQuery(filters: SearchFilters): string {
     const after = filters.after ? validateDate(filters.after, "after") : DATE_MIN;
     const before = filters.before ? validateDate(filters.before, "before") : DATE_MAX;
     if (after > before) throw new LoreError("after must not be later than before", { kind: "invalid_input" });
-    parts.push(`d:${after}..${before}`);
+    // Always the explicit YYYYMMDD..YYYYMMDD range. The bare single-day form (d:YYYYMMDD) also matches
+    // the following day on lore, so single days use the same range with equal bounds.
+    parts.push(`d:${after.replace(/-/g, "")}..${before.replace(/-/g, "")}`);
   }
 
   if (parts.length === 0) {

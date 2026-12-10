@@ -10,9 +10,11 @@ describe("structured search filters", () => {
   });
 
   it("maps after / before to an inclusive d: range and fills the open side", () => {
-    expect(buildSearchQuery({ after: "2026-12-01", before: "2026-12-09" })).toBe("d:2026-12-01..2026-12-09");
-    expect(buildSearchQuery({ after: "2026-12-01" })).toBe("d:2026-12-01..2099-12-31");
-    expect(buildSearchQuery({ before: "2026-12-09" })).toBe("d:1970-01-01..2026-12-09");
+    expect(buildSearchQuery({ after: "2026-12-01", before: "2026-12-09" })).toBe("d:20261201..20261209");
+    expect(buildSearchQuery({ after: "2026-12-01" })).toBe("d:20261201..20991231");
+    expect(buildSearchQuery({ before: "2026-12-09" })).toBe("d:19700101..20261209");
+    // a single day is the same explicit range, never the bare d:YYYYMMDD form
+    expect(buildSearchQuery({ after: "2026-12-10", before: "2026-12-10" })).toBe("d:20261210..20261210");
   });
 
   it("combines the free-form query with filters", () => {

@@ -5,6 +5,7 @@ import {
   checkedResponseBytes,
   fetchLoreResponse,
   formatUpstreamReport,
+  readPreview,
   readStreamWithLimit
 } from "./http";
 import { splitMboxrd, unescapeMboxrd } from "./mbox";
@@ -23,8 +24,19 @@ export interface SearchInput extends SearchFilters {
   offset: number;
 }
 
+/** lore answers an empty search with an HTML page that says so (HTTP 404 for a plain query). */
+const NO_RESULTS_RE = /No results found/i;
+
 /** Read an Atom response, keeping only the first `maxEntries` entries and short snippets. */
-async function readAtomEntries(response: Response, maxEntries: number, requestUrl: string, elapsedMs: number): Promise<string> {
+async function readAtomEntries(initial: Response, maxEntries: number, requestUrl: string, elapsedMs: number): Promise<string> {
+  let response = initial;
+  const isHtml = /text\/html/i.test(response.headers.get("content-type") ?? "");
+  if (isHtml && (response.status === 404 || response.ok)) {
+    const preview = await readPreview(response, 16_384);
+    if (NO_RESULTS_RE.test(new TextDecoder("utf-8", { fatal: false }).decode(preview.bytes))) return "";
+    // Not an empty-result page: rebuild the response so the usual error report can read it.
+    response = new Response(preview.bytes.slice().buffer as ArrayBuffer, { status: response.status, statusText: response.statusText, headers: response.headers });
+  }
   await assertUsableResponse(response, "lore search", requestUrl, elapsedMs);
   const stream = response.body;
   if (!stream) throw new LoreError("lore search: response body is empty", { kind: "upstream_unavailable" });
@@ -71,7 +83,9 @@ export async function searchLore(input: SearchInput): Promise<LoreSearchResult> 
   try {
     const xml = await readAtomEntries(upstream.response, input.limit, url.toString(), upstream.elapsedMs);
     try {
-      items = parseAtomFeed(xml).items;
+      // An offset past the last result is an empty feed: "</feed>" alone, or nothing for an empty page.
+      const trimmed = xml.trim();
+      items = trimmed === "" || trimmed === "</feed>" ? [] : parseAtomFeed(xml).items;
     } catch (error) {
       throw new LoreError(
         formatUpstreamReport({

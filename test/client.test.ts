@@ -20,3 +20,37 @@ describe("searchLore error reporting", () => {
     expect(error.message).toContain("cf-ray: 9f00-NRT");
   });
 });
+
+describe("searchLore empty results", () => {
+  const args = { list: "linux-mediatek", query: "nosuchthing", limit: 3, offset: 0 } as const;
+
+  it("treats the 404 'No results found' HTML page as an empty result", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response("<html><title>x - search results</title><pre>[No results found]</pre></html>", {
+        status: 404, headers: { "content-type": "text/html; charset=UTF-8" }
+      })
+    ));
+    const result = await searchLore(args);
+    expect(result.count).toBe(0);
+    expect(result.items).toEqual([]);
+    expect(result.has_more).toBe(false);
+    expect(result.next_offset).toBeNull();
+  });
+
+  it("treats an offset past the end (a feed with no entries) as an empty result", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response("</feed>", { status: 200, headers: { "content-type": "application/atom+xml" } })
+    ));
+    const result = await searchLore({ ...args, offset: 100_000 });
+    expect(result.count).toBe(0);
+    expect(result.has_more).toBe(false);
+  });
+
+  it("still reports a real 404 page as not_found", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response("<html>Not Found</html>", { status: 404, headers: { "content-type": "text/html" } })
+    ));
+    const error = await searchLore(args).then(() => new Error("expected failure"), (e: unknown) => e as Error);
+    expect((error as { kind?: string }).kind).toBe("not_found");
+  });
+});

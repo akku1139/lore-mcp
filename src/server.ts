@@ -30,6 +30,11 @@ function toolJson(value: unknown) {
   };
 }
 
+/** next_cursor is opaque base64url JSON with no "@", which Message-IDs always contain. */
+function looksLikeCursor(value: string): boolean {
+  return !value.includes("@") && !value.includes("/") && /^[A-Za-z0-9_-]{24,}$/.test(value);
+}
+
 const dateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD")
@@ -113,6 +118,12 @@ export function createServer(): McpServer {
     },
     async (input) => {
       try {
+        if (looksLikeCursor(input.message_id)) {
+          throw new LoreError(
+            "message_id looks like a cursor (next_cursor). Pass it as the cursor argument, with the same message_id.",
+            { kind: "invalid_input" }
+          );
+        }
         const { messageId, messages } = await loadThread(input.message_id);
         const page = buildThreadPage(messageId, messages, {
           bodyMode: input.body_mode,
