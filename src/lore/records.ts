@@ -115,29 +115,28 @@ function hitsOf(lines: string[]): VerdictHit[] {
   const hits: VerdictHit[] = [];
   // A "commit: <sha>" line anywhere in the message is the message's commit, even when it is
   // several lines below "Applied, thanks!" (b4 puts it under the patch subject).
-  const commitLine = lines.find((l) => /\bcommit\b/i.test(l) && /\b[0-9a-f]{40}\b/.test(l));
-  const messageCommit = commitLine ? /\b([0-9a-f]{40})\b/.exec(commitLine)![1]! : null;
+  const messageCommit = commitIdOf(lines.join("\n"));
   for (const [position, line] of lines.entries()) {
     if (NEGATED_RE.test(line) || isDiffLine(line)) continue;
     const trimmed = line.trim();
     const found: Verdict[] = [];
     // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
     // "Applied to for-next", "queued for v6.3"), not anywhere in a sentence ("I have applied everything").
-    if (/^\W*applied(,?\s*thanks|\s*!|\.?\s*$|\s+to\s)/i.test(trimmed) || /\bapplied to ['"][^'"]+['"]/i.test(trimmed)) {
+    if (/^\W*applied\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(trimmed) || /\bapplied to ['"][^'"]+['"]/i.test(trimmed)) {
       found.push("applied");
     }
-    if (/^\W*queued(,?\s*thanks|\s*!|\.?\s*$|\s+to\s)/i.test(trimmed) || /\bqueued to ['"]?[\w./-]+/i.test(trimmed)) found.push("queued");
-    if (/^\W*(rejected|nacked)(,?\s*thanks|\s*!|\.?\s*$)/i.test(trimmed) || /^\s*Nacked-by:/i.test(trimmed) || /^NAK\b/.test(trimmed)) found.push("rejected");
-    if (/\b(changes requested|please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed)) {
+    if (/^\W*queued\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(trimmed) || /\bqueued to ['"]?[\w./-]+/i.test(trimmed)) found.push("queued");
+    if (/^\W*(rejected|nacked)\s*[.,!;:-]*\s*(thanks\b|$)/i.test(trimmed) || /^\s*Nacked-by:/i.test(trimmed) || /^NAK\b/.test(trimmed)) found.push("rejected");
+    // "changes requested" also comes as "changes-requested" (Patchwork bot: "pw-bot: changes-requested").
+    if (/\bchanges[ -]requested\b/i.test(trimmed) || /\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed)) {
       found.push("changes_requested");
     }
     if (/^\W*withdrawn\b/i.test(trimmed) || /\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed)) found.push("withdrawn");
     if (found.length === 0) continue;
     // The commit usually sits on the same line or on a link line right after the verdict.
     const nearby = [trimmed, ...lines.slice(position + 1, position + 8).map((l) => l.trim())].join("\n");
-    const commit = (/\b([0-9a-f]{40})\b/.exec(nearby)?.[1])
-      ?? (/commit\/?\?id=([0-9a-f]{40})|\/commit\/([0-9a-f]{40})/.exec(nearby)?.slice(1).find(Boolean))
-      ?? messageCommit;
+    // A bare full SHA right after the verdict (e.g. ".../linus/<sha>") is accepted too.
+    const commit = commitIdOf(nearby) ?? /\b([0-9a-f]{40})\b/.exec(nearby)?.[1] ?? messageCommit;
     const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
     for (const verdict of found) hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch });
   }
@@ -151,6 +150,24 @@ export function mentionedPatchNumbers(lines: string[]): number[] {
     for (const m of line.matchAll(/\b(\d{1,3})\/(\d{1,3})\b/g)) out.add(Number(m[1]));
   }
   return [...out];
+}
+
+/**
+ * A commit ID (7-40 hex) named by a "commit:" label or a kernel.org commit link. Abbreviated forms are
+ * common on git.kernel.org (".../c/0e99ba6ce299"), so the length is not fixed at 40.
+ */
+export function commitIdOf(text: string): string | null {
+  const patterns = [
+    /\bcommit:?\s*([0-9a-f]{7,40})\b/i,
+    /git\.kernel\.org\/\S*?\/c\/([0-9a-f]{7,40})\b/i,
+    /\bcommit\/(?:\?id=)?([0-9a-f]{7,40})\b/i,
+    /\bid=([0-9a-f]{40})\b/i
+  ];
+  for (const re of patterns) {
+    const m = re.exec(text);
+    if (m) return m[1]!.toLowerCase();
+  }
+  return null;
 }
 
 /** One "[NN/TT] subject" line of an applied notice, with the commit line that follows it. */
@@ -171,9 +188,9 @@ export function appliedListOf(lines: string[]): AppliedEntry[] {
     let commit: string | null = null;
     for (let j = i + 1; j <= i + 2 && j < lines.length; j += 1) {
       if (/^\s*\[\d+\/\d+\]/.test(lines[j]!)) break;
-      const c = /commit:?\s*([0-9a-f]{40})\b/i.exec(lines[j]!);
+      const c = commitIdOf(lines[j]!);
       if (c) {
-        commit = c[1]!;
+        commit = c;
         break;
       }
     }

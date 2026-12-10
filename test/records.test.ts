@@ -3,6 +3,14 @@ import { parseSubject, recordOf, referencesOf, trailersOf } from "../src/lore/re
 import { looksLikeBareBase64 } from "../src/lore/email";
 import type { ParsedLoreMessage } from "../src/lore/types";
 
+
+const msg = (id: string, from: [string, string], subject: string, body: string, inReplyTo: string | null = null): ParsedLoreMessage => ({
+  message_id: `<${id}>`, subject, from: { name: from[0], address: from[1] }, sender: null, to: [], cc: [],
+  date: null, in_reply_to: inReplyTo ? `<${inReplyTo}>` : null, references: null, mailing_list: null, headers: [],
+  content_type: null, transfer_encoding: null, charset: null, body_decoding: "as-is", body_undecodable: false,
+  body_note: null, body, body_truncated: false, attachments: []
+});
+
 describe("subject parsing", () => {
   it("reads version, number and total from patch tags", () => {
     const s = parseSubject("[PATCH v3 2/5] clk: fix unwind");
@@ -58,5 +66,31 @@ describe("message facts", () => {
   it("detects bare Base64 bodies but not prose", () => {
     expect(looksLikeBareBase64("SGkgTHVrYSwKCkhvcGUgeW91IGFyZSBmZWVsaW5nIGJldHRlciBub3csIGFuZCBubyBydXNoIGF0")).toBe(true);
     expect(looksLikeBareBase64("Hi Luka,\n\nSorry for the misencoded previous message")).toBe(false);
+  });
+});
+
+describe("edge cases from real threads", () => {
+  const body = (text: string) => msg("e@x", ["Reviewer", "r@x"], "Re: [PATCH] foo", text, "p@x");
+
+  it("recognises 'Applied.  Thanks!' (period, then thanks)", () => {
+    expect(recordOf(0, body("Applied.  Thanks!")).verdicts.map((v) => v.verdict)).toEqual(["applied"]);
+    expect(recordOf(0, body("Applied. Thanks")).verdicts.map((v) => v.verdict)).toEqual(["applied"]);
+    expect(recordOf(0, body("Applied.")).verdicts.map((v) => v.verdict)).toEqual(["applied"]);
+  });
+
+  it("recognises the hyphenated Patchwork form 'pw-bot: changes-requested'", () => {
+    expect(recordOf(0, body("pw-bot: changes-requested")).verdicts.map((v) => v.verdict)).toEqual(["changes_requested"]);
+    expect(recordOf(0, body("Changes requested by the maintainer")).verdicts.map((v) => v.verdict)).toEqual(["changes_requested"]);
+  });
+
+  it("takes an abbreviated kernel.org commit from a /c/ link", () => {
+    const r = recordOf(0, body("Applied, thanks!\nhttps://git.kernel.org/lee/leds/c/0e99ba6ce299"));
+    expect(r.verdicts[0]!.commit).toBe("0e99ba6ce299");
+  });
+
+  it("takes an abbreviated commit from a 'commit:' line in a per-patch notice", () => {
+    const r = recordOf(0, body("Applied to 'for-next', thanks!\n\n[1/2] leds: fix one\n        commit: 0e99ba6ce299\n[2/2] leds: fix two\n        commit: 1234567890ab"));
+    expect(r.applied_list.map((e) => e.commit)).toEqual(["0e99ba6ce299", "1234567890ab"]);
+    expect(r.applied_list[0]!.branch).toBe("for-next");
   });
 });
