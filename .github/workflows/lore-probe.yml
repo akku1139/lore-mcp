@@ -11,26 +11,31 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe lore.kernel.org with several User-Agents
+      - name: Probe the endpoints the MCP server uses
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          URL="https://lore.kernel.org/all/?x=A&q=dma-buf&l=1"
-          UAS=(
-            "misc-mcp/1.0 (lore-kernel tool)"
-            "curl/8.5.0"
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-          )
-          report="lore probe from GitHub runner (run ${GITHUB_RUN_ID})"$'\n\n'
-          report+="| User-Agent | HTTP | content-type | cf-ray | server |"$'\n'
-          report+="|---|---|---|---|---|"$'\n'
-          for ua in "${UAS[@]}"; do
+          UA="misc-mcp/1.0 (lore-kernel tool)"
+          report="lore endpoint probe (run ${GITHUB_RUN_ID}, UA=${UA})"$'\n\n'
+          report+="| endpoint | HTTP | content-type | bytes |"$'\n'
+          report+="|---|---|---|---|"$'\n'
+          probe() {
+            local name="$1" url="$2" accept="$3" out
+            out=$(mktemp)
             hdr=$(mktemp)
-            code=$(curl -sS -m 20 -o /dev/null -D "$hdr" -H "Accept: */*" -A "$ua" -w "%{http_code}" "$URL" || echo ERR)
-            ct=$(grep -i "^content-type:" "$hdr" | tr -d "\r" | cut -d" " -f2- | head -c 60)
-            ray=$(grep -i "^cf-ray:" "$hdr" | tr -d "\r" | cut -d" " -f2)
-            srv=$(grep -i "^server:" "$hdr" | tr -d "\r" | cut -d" " -f2)
-            report+="| \`${ua}\` | ${code} | ${ct} | ${ray} | ${srv} |"$'\n'
-          done
+            code=$(curl -sS -m 30 -o "$out" -D "$hdr" -H "Accept: ${accept}" -A "$UA" -w "%{http_code}" -L "$url" || echo ERR)
+            ct=$(grep -i "^content-type:" "$hdr" | tail -1 | tr -d "\r" | cut -d" " -f2- | head -c 60)
+            size=$(stat -c %s "$out")
+            report+="| ${name} | ${code} | ${ct} | ${size} |"$'\n'
+            echo "$name -> $code $ct $size"
+          }
+          probe "search" "https://lore.kernel.org/all/?x=A&q=dma-buf&l=5" "application/atom+xml, application/xml;q=0.9, */*;q=0.1"
+          # take a real Message-ID from the Atom feed
+          curl -sS -m 30 -H "Accept: */*" -A "$UA" "https://lore.kernel.org/all/?x=A&q=dma-buf&l=1" -o feed.xml
+          mid=$(grep -o "<id>[^<]*</id>" feed.xml | head -1 | sed -E "s#</?id>##g; s#.*/all/##; s#/?$##")
+          echo "feed id: $mid"
+          enc=$(python3 -c "import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=\"\"))" "$mid")
+          probe "raw" "https://lore.kernel.org/all/${enc}/raw" "message/rfc822, text/plain;q=0.9, */*;q=0.1"
+          probe "thread mbox.gz" "https://lore.kernel.org/all/${enc}/t.mbox.gz" "application/gzip, application/octet-stream;q=0.9, */*;q=0.1"
           printf "%b" "$report" >> "$GITHUB_STEP_SUMMARY"
-          gh issue create -R "$GITHUB_REPOSITORY" -t "lore-probe run ${GITHUB_RUN_ID}" -b "$(printf "%b" "$report")"
+          gh issue create -R "$GITHUB_REPOSITORY" -t "lore endpoint probe ${GITHUB_RUN_ID}" -b "$(printf "%b" "$report")"
