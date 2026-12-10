@@ -11,7 +11,8 @@ describe("searchLore error reporting", () => {
         headers: { "content-type": "text/plain", "cf-ray": "9f00-NRT", server: "cloudflare" }
       })
     ));
-    const error = await searchLore({ list: "all", query: "dma-buf", limit: 5, offset: 0 }).catch((e) => e as Error);
+    const error = await searchLore({ list: "all", query: "dma-buf", limit: 5, offset: 0 })
+      .then(() => new Error("expected failure"), (e: unknown) => e as Error);
     expect(error.message).toMatch(/^lore\.kernel\.org: lore search failed with HTTP 521/);
     expect(error.message).toContain("Request URL: https://lore.kernel.org/all/?x=A&q=dma-buf&l=5&o=0");
     expect(error.message).toContain("server: cloudflare");
