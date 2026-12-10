@@ -145,7 +145,7 @@ check("9 empty search is a normal empty result",
       not r["error"] and r["data"]["count"] == 0 and r["data"]["items"] == [],
       f"error={r.get('kind')} count={r.get('data', {}).get('count')}")
 
-r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": 3, "offset": 100000})
+r = call("lore_search", {"query": "MT6589", "list": "linux-mediatek", "limit": 3, "offset": 9000})
 check("9 offset past the end is an empty result",
       not r["error"] and r["data"]["count"] == 0, f"error={r.get('kind')} count={r.get('data', {}).get('count')}")
 
