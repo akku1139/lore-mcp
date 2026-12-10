@@ -13,7 +13,8 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
   try {
     const response = await fetch(url, {
       headers: {
-        Accept: accept,
+        // Accept: accept,
+        Accept: "*/*",
         "User-Agent": USER_AGENT
       },
       signal: controller.signal,
