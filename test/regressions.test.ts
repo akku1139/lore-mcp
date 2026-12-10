@@ -159,3 +159,30 @@ describe("CCF partial application on real data", () => {
     expect(report.patches.find((p) => p.index === 15)!.listed_in_applied_notice).toBe(false);
   });
 });
+
+describe("version and series-wide rules", () => {
+  const p = (n: number, v: number, id: string) => msg(id, ["Dev", "dev@x"], `[PATCH v${v} ${n}/2] clk: fix ${n}`, `body ${n}`);
+  const cover = (v: number) => msg(`c${v}@x`, ["Dev", "dev@x"], `[PATCH v${v} 0/2] clk: fixes`, "cover");
+
+  it("does not count a reviewer's Reviewed-by on v1 for v2 of the same patch", () => {
+    const old = msg("r1@x", ["Rev", "rev@x"], "Re: [PATCH v1 1/2] clk: fix 1", "Reviewed-by: Rev <rev@x>", "p1v1@x");
+    const records = [cover(2), p(1, 2, "p1v2@x"), p(2, 2, "p2v2@x"), old].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x"), records[0]!).patches;
+    expect(report.find((x) => x.index === 1)!.reviews).toEqual([]);
+  });
+
+  it("keeps an untagged reply's Reviewed-by for the patch it answers", () => {
+    const reply = msg("r2@x", ["Rev", "rev@x"], "Re: [PATCH v2 1/2] clk: fix 1", "Reviewed-by: Rev <rev@x>", "p1v2@x");
+    const records = [cover(2), p(1, 2, "p1v2@x"), p(2, 2, "p2v2@x"), reply].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x"), records[0]!).patches;
+    expect(report.find((x) => x.index === 1)!.reviews).toEqual([expect.objectContaining({ name: "Reviewed-by" })]);
+  });
+
+  it("a Nacked-by to the cover letter rejects every patch, even when it names several", () => {
+    const nak = msg("nak@x", ["Maint", "m@x"], "Re: [PATCH v2 0/2] clk: fixes",
+      "Nacked-by: Maint <m@x>\n\nNot for this cycle, see 1/2 and 2/2.", "c2@x");
+    const records = [cover(2), p(1, 2, "p1v2@x"), p(2, 2, "p2v2@x"), nak].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x"), records[0]!).patches;
+    expect(report.map((x) => x.state)).toEqual(["rejected", "rejected"]);
+  });
+});

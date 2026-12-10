@@ -51,7 +51,11 @@ function patchOwnerOf(r: ThreadRecord, statuses: PatchStatus[]): PatchStatus | n
   }
   const clean = r.subject_info.clean.toLowerCase();
   if (!clean) return null;
-  const same = statuses.filter((p) => (p.subject ? parseSubject(p.subject).clean.toLowerCase() : "") === clean);
+  const tag = r.subject_info.versionTag;
+  const same = statuses.filter((p) => {
+    if (tag !== null && p.version !== null && tag !== p.version) return false;
+    return (p.subject ? parseSubject(p.subject).clean.toLowerCase() : "") === clean;
+  });
   return same.length === 1 ? same[0]! : null;
 }
 

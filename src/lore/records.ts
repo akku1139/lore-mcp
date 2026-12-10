@@ -24,6 +24,11 @@ export interface SubjectInfo {
   /** Patch number (1-based), 0 for a cover letter, null when the subject has no n/m. */
   index: number | null;
   total: number | null;
+  /**
+   * Version from the [PATCH vN] tag, read from replies too (a reply to v1 says [PATCH v1]).
+   * null when the subject has no PATCH tag or no vN (an untagged PATCH counts as v1 only for postings).
+   */
+  versionTag: number | null;
 }
 
 export function parseSubject(subject: string | null): SubjectInfo {
@@ -36,10 +41,12 @@ export function parseSubject(subject: string | null): SubjectInfo {
     .replace(/^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i, "")
     .replace(/\s+/g, " ")
     .trim();
+  const tagged = patchBracket === null ? null : /\bv(\d+)\b/i.exec(patchBracket);
+  const versionTag = tagged ? Number(tagged[1]) : null;
   if (patchBracket === null || isReply) {
-    return { clean, isPatch: false, isReply, isCover: false, version: null, index: null, total: null };
+    return { clean, isPatch: false, isReply, isCover: false, version: null, index: null, total: null, versionTag };
   }
-  const version = /\bv(\d+)\b/i.exec(patchBracket);
+  const version = tagged;
   const position = /(\d+)\s*\/\s*(\d+)/.exec(patchBracket);
   const index = position ? Number(position[1]) : null;
   return {
@@ -49,7 +56,8 @@ export function parseSubject(subject: string | null): SubjectInfo {
     isCover: index === 0,
     version: version ? Number(version[1]) : 1,
     index,
-    total: position ? Number(position[2]) : null
+    total: position ? Number(position[2]) : null,
+    versionTag
   };
 }
 

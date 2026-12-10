@@ -76,6 +76,15 @@ const PRIORITY: PatchState[] = [
   "applied", "queued", "possibly_applied", "rejected", "changes_requested", "withdrawn", "superseded", "under_review", "posted"
 ];
 
+/**
+ * A reply from an older version of the series (its subject says [PATCH v1] while the patch is v2) is
+ * not evidence about this version. Replies without a version tag are kept.
+ */
+function isOtherVersion(record: ThreadRecord, patch: PatchView): boolean {
+  const tag = record.subject_info.versionTag;
+  return tag !== null && patch.version !== null && tag !== patch.version;
+}
+
 function attributionOf(
   record: ThreadRecord,
   patch: PatchView,
@@ -83,6 +92,10 @@ function attributionOf(
   cover: ThreadRecord | null
 ): Attribution | "ambiguous" | null {
   if (record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id) return "direct_reply";
+  // A rejection sent to the cover letter applies to the whole series, even if it names some patches.
+  if (cover && record.in_reply_to === cover.message_id && record.verdicts.some((v) => v.verdict === "rejected")) {
+    return "series_reply";
+  }
   const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
   const sameSubject = record.subject_info.clean.length > 0 && record.subject_info.clean === patchRecord.subject_info.clean;
   if (sameSubject && !mentionsOthers) return "subject_match";
@@ -128,6 +141,7 @@ export function patchStatusesOf(
 
     // Replies (non-patch messages) that talk about this patch.
     for (const reply of others) {
+      if (isOtherVersion(reply, patch)) continue;
       const attribution = attributionOf(reply, patch, patchRecord, cover);
       if (attribution === null) continue;
       if (attribution === "ambiguous") {
@@ -174,6 +188,7 @@ export function patchStatusesOf(
       if (notices.length === 0) return null;
       let found = false;
       for (const notice of notices) {
+        if (isOtherVersion(notice, patch)) continue;
         for (const entry of notice.applied_list) {
           // An unnumbered patch is the only patch of its series, so it is "1/1" in the notice.
           const position = patch.index ?? (series.patches.length === 1 ? 1 : null);
