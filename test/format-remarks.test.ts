@@ -83,3 +83,43 @@ describe("timeline kinds for top-level postings", () => {
     expect(summaryResult(records, "pr@x").timeline.map((t) => t.kind)).toEqual(["cover", "reply"]);
   });
 });
+
+describe("forwards are not replies", () => {
+  const top = (subject: string, body = "x") => recordOf(0, msg("f@x", subject, body));
+
+  it("Fwd: [ANNOUNCE] is an announcement, not a reply (production case)", () => {
+    const records = toRecords([msg("f1@x", "Fwd: [ANNOUNCE] 1st isar community meetup", "Save the date.")]);
+    expect(summaryResult(records, "f1@x").timeline[0]!.kind).toBe("announcement");
+  });
+
+  it("Fwd: [GIT PULL] is a pull request, not a reply (RISC-V Sophgo case)", () => {
+    const records = toRecords([msg("f2@x", "Fwd: [GIT PULL] RISC-V Sophgo DT updates", "Please pull.")]);
+    expect(summaryResult(records, "f2@x").timeline[0]!.kind).toBe("pull_request");
+  });
+
+  it("any other forward is 'forward'", () => {
+    const records = toRecords([msg("f3@x", "Fwd: a discussion", "FYI")]);
+    expect(summaryResult(records, "f3@x").timeline[0]!.kind).toBe("forward");
+  });
+
+  it("a forwarded patch is not a posting", () => {
+    expect(top("Fwd: [PATCH net 1/1] usb: gadget: fix").subject_info.isPatch).toBe(false);
+  });
+
+  it("a verdict inside a forward is not the forwarder's decision or evidence on a patch", () => {
+    const patch = msg("p9@x", "[PATCH net 1/1] usb: gadget: fix the thing", "Fix the thing.");
+    const fwd = msg("fw@x", "Fwd: [PATCH net 1/1] usb: gadget: fix the thing", "Applied, thanks!", null);
+    const records = toRecords([patch, fwd]);
+    expect(patchStatusResult(records, "p9@x").target?.state).toBe("posted");
+    expect(summaryResult(records, "p9@x").decisions).toEqual([]);
+  });
+});
+
+describe("a format word and a content word on the same line", () => {
+  it("'Please send v2 with the locking fix via email.' still requests a change", () => {
+    const patch = msg("p7@x", "[PATCH net 1/1] usb: gadget: fix the thing", "Fix the thing.");
+    const reply = msg("r7@x", "Re: [PATCH net 1/1] usb: gadget: fix the thing",
+      "Please send v2 with the locking fix via email.", "p7@x");
+    expect(patchStatusResult(toRecords([patch, reply]), "p7@x").target?.state).toBe("changes_requested");
+  });
+});

@@ -144,7 +144,8 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
   const coverMid = series.cover_letter?.message_id ?? null;
   const cover = coverMid ? records.find((r) => r.message_id === coverMid) ?? null : null;
   const byMid = new Map(records.filter((r) => r.message_id).map((r) => [r.message_id!, r]));
-  const others = records.filter((r) => !r.subject_info.isPatch);
+  // Forwards relay other people's mail; they are not evidence about a patch.
+  const others = records.filter((r) => !r.subject_info.isPatch && !r.subject_info.isForward);
   const series_patches = series.patches;
 
   const series_evidence: StatusEvidence[] = [];

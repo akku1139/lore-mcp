@@ -10,7 +10,7 @@ export const SUMMARY_LIMITS = { timeline: 200, participants: 50, decisions: 50, 
  * other reply. pull_request / announcement: a top-level posting of that kind. other: anything else (a
  * top-level discussion). A top-level message is never called a reply.
  */
-export type TimelineKind = "cover" | "patch" | "review" | "decision" | "question" | "reply" | "pull_request" | "announcement" | "other";
+export type TimelineKind = "cover" | "patch" | "review" | "decision" | "question" | "reply" | "pull_request" | "announcement" | "forward" | "other";
 
 export interface ThreadSummary {
   message_id: string | null;
@@ -83,6 +83,14 @@ function uniqueDecisions<T extends { message_id: string | null; verdict: string;
 function kindOf(r: ThreadRecord): TimelineKind {
   if (r.subject_info.isPatch && r.subject_info.index === 0) return "cover";
   if (r.subject_info.isPatch) return "patch";
+  // A forward relays someone else's message. Its verdicts and questions are quoted, not the forwarder's, so it
+  // is classified by what it relays and never as a decision or a reply.
+  if (r.subject_info.isForward && r.in_reply_to === null) {
+    const subject = r.subject ?? "";
+    if (/\[ANNOUNCE\]|\bannounc|\brelease notice\b|\breleased?\b/i.test(subject)) return "announcement";
+    if (/\b(pull[ -]request|git pull)\b/i.test(subject)) return "pull_request";
+    return "forward";
+  }
   const isReply = r.subject_info.isReply || r.in_reply_to !== null;
   if (r.trailers.some((t) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) return "review";
   if (r.verdicts.length > 0) return "decision";
@@ -137,7 +145,8 @@ export function summarizeThread(
     kind: kindOf(r)
   }));
 
-  const decisionsAll = uniqueDecisions(records.flatMap((r) =>
+  // Forwards relay other people's verdicts and questions; they are not decisions or open questions of this thread.
+  const decisionsAll = uniqueDecisions(records.filter((r) => !r.subject_info.isForward).flatMap((r) =>
     r.verdicts.map((v) => ({
       verdict: v.verdict,
       message_id: r.message_id,
@@ -154,7 +163,7 @@ export function summarizeThread(
   // if it is not, it is open; if no patch can be matched, the state is unknown rather than guessed.
   const openQuestions: ThreadSummary["open_questions"] = [];
   for (const r of records) {
-    if (r.questions.length === 0 || r.message_id === null) continue;
+    if (r.questions.length === 0 || r.message_id === null || r.subject_info.isForward) continue;
     const later = records.filter((s) => s.index > r.index && s.from_email !== r.from_email);
     if (later.some((s) => s.in_reply_to === r.message_id)) continue;
 

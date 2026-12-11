@@ -24,7 +24,10 @@ export interface SubjectInfo {
   clean: string;
   /** True for a patch or cover letter posting; false for replies, even when they quote the tag. */
   isPatch: boolean;
+  /** "Re:" / "Aw:" reply. */
   isReply: boolean;
+  /** "Fwd:" forward: relays another message; it is not a reply to anything and not a posting. */
+  isForward: boolean;
   isCover: boolean;
   version: number | null;
   /** Patch number (1-based), 0 for a cover letter, null when the subject has no n/m. */
@@ -45,7 +48,8 @@ export function parseSubject(subject: string | null): SubjectInfo {
   const leading = /^\s*((?:\[[^\]]*\]\s*)+)/.exec(afterReplyPrefix)?.[1] ?? "";
   const brackets = [...leading.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1] ?? "");
   const patchBracket = brackets.find((b) => /\bPATCH\b/i.test(b)) ?? null;
-  const isReply = /^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i.test(raw);
+  const isReply = /^\s*((re|aw)(\[\d+\])?:\s*)+/i.test(raw);
+  const isForward = /^\s*((fwd?)(\[\d+\])?:\s*)+/i.test(raw);
   const clean = raw
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i, "")
@@ -56,8 +60,8 @@ export function parseSubject(subject: string | null): SubjectInfo {
   // is not a version), and the patch position is the last n/m in the tag.
   const tagged = patchBracket === null ? null : /(?:^|\s)v(\d+)(?=\s|$)/i.exec(patchBracket);
   const versionTag = tagged ? Number(tagged[1]) : null;
-  if (patchBracket === null || isReply) {
-    return { clean, isPatch: false, isReply, isCover: false, version: null, index: null, total: null, versionTag };
+  if (patchBracket === null || isReply || isForward) {
+    return { clean, isPatch: false, isReply, isForward, isCover: false, version: null, index: null, total: null, versionTag };
   }
   const version = tagged;
   const positions = [...(patchBracket ?? "").matchAll(/(?:^|\s)(\d+)\s*\/\s*(\d+)(?=\s|$)/g)];
@@ -67,6 +71,7 @@ export function parseSubject(subject: string | null): SubjectInfo {
     clean,
     isPatch: true,
     isReply: false,
+    isForward: false,
     isCover: index === 0,
     version: version ? Number(version[1]) : 1,
     index,
@@ -137,6 +142,9 @@ const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected|withdr
  * Remarks about how a message was written or sent, not about the patch's content: quoting, top-posting,
  * HTML mail, mailer or client setup, git send-email usage. "Please fix your email quoting" is one of these.
  */
+/** Words that name the code or the patch. A line with one of these is about the content, even if it also says "email". */
+export const CONTENT_RE = /\b(v\d+|lock\w*|bug|code|patch|driver|leak|race|null|typo|comment|commit|function|check|return|error|crash|warning)\b/i;
+
 export const MAIL_FORMAT_RE = /\b(e-?mail|mailer|mail (client|program|setup|software|tool)|quot(e|ing)|top-?post(ing)?|html (email|mail)|send-?email|mua|line[- ]wrap\w*|mime|plain text)\b/i;
 
 /** Lines that are part of a diff or a code block, never prose. */
@@ -165,7 +173,8 @@ function hitsOf(lines: string[]): VerdictHit[] {
     // a request to change the code, so it is not counted (the author may still have to resend, but that is
     // a mailing problem, which the summary shows as a plain reply instead).
     const requestsChange = /\bchanges[ -]requested\b/i.test(trimmed)
-      || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed) && !MAIL_FORMAT_RE.test(trimmed));
+      || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed)
+        && !(MAIL_FORMAT_RE.test(trimmed) && !CONTENT_RE.test(trimmed)));
     if (requestsChange) {
       found.push("changes_requested");
     }
