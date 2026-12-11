@@ -6,7 +6,7 @@ rel="alternate"
 type="text/html"
 href="https://lore.kernel.org/linux-arm-kernel/?q=f:takano32@gmail.com&amp;l=5"/><link
 rel="self"
-href="https://lore.kernel.org/linux-arm-kernel/?q=f:takano32@gmail.com&amp;l=5&amp;x=A"/><id>urn:uuid:5fc75047-6e9f-d2b9-16ab-597dba64afbf</id><updated>2026-12-10T06:13:02Z</updated><entry><author><name>TAKANO Mitsuhiro</name><email>takano32@gmail.com</email></author><title>Re: [PATCH] usb: gadget: aspeed_udc: validate pointers before dereferencing in ast_udc_ep_enable()</title><updated>2026-12-06T00:56:20Z</updated><link
+href="https://lore.kernel.org/linux-arm-kernel/?q=f:takano32@gmail.com&amp;l=5&amp;x=A"/><id>urn:uuid:5fc75047-6e9f-d2b9-16ab-597dba64afbf</id><updated>2026-12-11T04:53:15Z</updated><entry><author><name>TAKANO Mitsuhiro</name><email>takano32@gmail.com</email></author><title>Re: [PATCH] usb: gadget: aspeed_udc: validate pointers before dereferencing in ast_udc_ep_enable()</title><updated>2026-12-06T00:56:20Z</updated><link
 href="https://lore.kernel.org/linux-arm-kernel/179651856449.2285.12959616748149535994@gmail.com/"/><id>urn:uuid:2a04f843-d619-4e50-80c3-ebcb7b4b8f35</id><thr:in-reply-to
 ref="urn:uuid:393d9d94-2815-5539-a174-98cc5f080d93"
 href="https://lore.kernel.org/linux-arm-kernel/20261203072647.3026031-1-joe_wang@aspeedtech.com/"/><content

@@ -6,7 +6,7 @@ rel="alternate"
 type="text/html"
 href="https://lore.kernel.org/linux-mediatek/?q=MT6589&amp;o=3&amp;l=3"/><link
 rel="self"
-href="https://lore.kernel.org/linux-mediatek/?q=MT6589&amp;o=3&amp;l=3&amp;x=A"/><id>urn:uuid:068940a6-bc8b-8469-f44f-8814799f8612</id><updated>2026-12-10T05:49:07Z</updated><entry><author><name>Roman Vivchar via B4 Relay</name><email>devnull+rva333.protonmail.com@kernel.org</email></author><title>[PATCH 6/8] watchdog: mediatek: add mt6768</title><updated>2026-11-26T12:41:37Z</updated><link
+href="https://lore.kernel.org/linux-mediatek/?q=MT6589&amp;o=3&amp;l=3&amp;x=A"/><id>urn:uuid:068940a6-bc8b-8469-f44f-8814799f8612</id><updated>2026-12-11T04:53:08Z</updated><entry><author><name>Roman Vivchar via B4 Relay</name><email>devnull+rva333.protonmail.com@kernel.org</email></author><title>[PATCH 6/8] watchdog: mediatek: add mt6768</title><updated>2026-11-26T12:41:37Z</updated><link
 href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-6-abc364a2447e@protonmail.com/"/><id>urn:uuid:b230077c-9f2f-95ca-0b15-97bbd9b8af56</id><thr:in-reply-to
 ref="urn:uuid:569377c7-e790-1082-814e-e2c5624afe9b"
 href="https://lore.kernel.org/linux-mediatek/20261126-6768-init-v1-0-abc364a2447e@protonmail.com/"/><content
