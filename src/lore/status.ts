@@ -92,9 +92,16 @@ function attributionOf(
   cover: ThreadRecord | null
 ): Attribution | "ambiguous" | null {
   if (record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id) return "direct_reply";
-  // A rejection sent to the cover letter applies to the whole series, even if it names some patches.
-  if (cover && record.in_reply_to === cover.message_id && record.verdicts.some((v) => v.verdict === "rejected")) {
-    return "series_reply";
+  // A rejection of the series applies to every patch, even if it names some of them. It is a series
+  // rejection when it answers the cover letter directly, or when it is part of a reply chain under the
+  // cover letter: its References contain the cover letter and its subject is the cover's subject. A
+  // chain can insert intermediate replies, so In-Reply-To alone is not enough.
+  if (cover && cover.message_id && record.verdicts.some((v) => v.verdict === "rejected")) {
+    const direct = record.in_reply_to === cover.message_id;
+    const chained = record.references.includes(cover.message_id)
+      && record.subject_info.clean.length > 0
+      && record.subject_info.clean.toLowerCase() === cover.subject_info.clean.toLowerCase();
+    if (direct || chained) return "series_reply";
   }
   const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
   const sameSubject = record.subject_info.clean.length > 0 && record.subject_info.clean === patchRecord.subject_info.clean;

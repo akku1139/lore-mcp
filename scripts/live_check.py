@@ -310,6 +310,15 @@ check("14 large thread: cover letter gives a complete 5-patch series",
       not r["error"] and r["data"]["total"] == 5 and len(r["data"]["patches"]) == 5,
       f"error={r.get('kind')} total={r.get('data', {}).get('total')} patches={len(r.get('data', {}).get('patches', []))}")
 
+# 15: series Nak through a reply chain (RDMA thread)
+r = call("lore_get_patch_status", {"message_id": "20261202032044.1705331-2-ericcurtin17@gmail.com"})
+if not r["error"]:
+    states = [p["state"] for p in r["data"]["patches"]]
+    check("15 RDMA: a Nacked-by in a reply chain under the cover rejects every patch",
+          states and all(st == "rejected" for st in states), f"states={states}")
+else:
+    check("15 RDMA chain Nak", False, f"error={r.get('kind')}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")

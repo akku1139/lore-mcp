@@ -186,3 +186,31 @@ describe("version and series-wide rules", () => {
     expect(report.map((x) => x.state)).toEqual(["rejected", "rejected"]);
   });
 });
+
+describe("series rejection through a reply chain", () => {
+  const cover = msg("c@x", ["Dev", "dev@x"], "[RFC PATCH v2 0/2] RDMA: prepare", "cover");
+  const p1 = msg("p1@x", ["Dev", "dev@x"], "[RFC PATCH v2 1/2] RDMA: one", "one", "c@x");
+  const p2 = msg("p2@x", ["Dev", "dev@x"], "[RFC PATCH v2 2/2] RDMA: two", "two", "c@x");
+
+  it("a Nacked-by in a chain under the cover letter rejects every patch, though In-Reply-To is an intermediate reply", () => {
+    const mid = msg("mid@x", ["Bot", "bot@x"], "Re: [RFC PATCH v2 1/2] RDMA: one", "Some review text.", "p1@x");
+    const nak = {
+      ...msg("nak@x", ["Lorenzo", "ljs@x"], "Re: [RFC PATCH v2 0/2] RDMA: prepare", "Nacked-by: Lorenzo <ljs@x>", "mid@x"),
+      references: "<c@x> <p1@x> <mid@x>"
+    };
+    const records = [cover, p1, p2, mid, nak].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    expect(report.map((p) => p.state)).toEqual(["rejected", "rejected"]);
+  });
+
+  it("a Nacked-by in a reply to one patch does not reject the others", () => {
+    const nak = {
+      ...msg("nak2@x", ["Lorenzo", "ljs@x"], "Re: [RFC PATCH v2 1/2] RDMA: one", "Nacked-by: Lorenzo <ljs@x>", "p1@x"),
+      references: "<c@x> <p1@x>"
+    };
+    const records = [cover, p1, p2, nak].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    expect(report.find((p) => p.index === 1)!.state).toBe("rejected");
+    expect(report.find((p) => p.index === 2)!.state).toBe("posted");
+  });
+});
