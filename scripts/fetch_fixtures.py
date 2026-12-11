@@ -17,6 +17,7 @@ threads = {
     "powervr-sgx-v1.mbox.gz": "20261112-powervr-sgx-v1-0-c69b84bac011@telaak.dev",
     "rtw88-smartchip.mbox.gz": "8ce23a574df64dc7bdacb6f286d79184@realtek.com",
     "rnull-spdx.mbox.gz": "20261209122150.62736-1-akkun11.open@gmail.com",
+    "seth-19patch.mbox.gz": "cover.1768822707.git.sethmcmail@pm.me",
 }
 for name, mid in threads.items():
     data = get(f"{LORE}/all/{urllib.parse.quote(mid, safe='')}/t.mbox.gz", "application/gzip")
