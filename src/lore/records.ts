@@ -133,6 +133,12 @@ export interface VerdictHit {
 const NEGATED_PHRASE_RE = /\b(no|not|never|without|nor|don'?t need|doesn'?t need|unapplied|un)\s+(further\s+|more\s+|any\s+|longer\s+)?(changes?[ -]requested|changes\s+needed|applied|queued|rejected|nacked|withdrawn|superseded)\b/gi;
 const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected|withdrawn)\b|\bunapplied\b/i;
 
+/**
+ * Remarks about how a message was written or sent, not about the patch's content: quoting, top-posting,
+ * HTML mail, mailer or client setup, git send-email usage. "Please fix your email quoting" is one of these.
+ */
+export const MAIL_FORMAT_RE = /\b(e-?mail|mailer|mail (client|program|setup|software|tool)|quot(e|ing)|top-?post(ing)?|html (email|mail)|send-?email|mua|line[- ]wrap\w*|mime|plain text)\b/i;
+
 /** Lines that are part of a diff or a code block, never prose. */
 export function isDiffLine(line: string): boolean {
   return /^\s*[+-]/.test(line) || /^\s*@@/.test(line) || /^\s*diff --git /.test(line);
@@ -155,7 +161,12 @@ function hitsOf(lines: string[]): VerdictHit[] {
     if (/^\W*queued\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(trimmed) || /\bqueued to ['"]?[\w./-]+/i.test(trimmed)) found.push("queued");
     if (/^\W*(rejected|nacked)\s*[.,!;:-]*\s*(thanks\b|$)/i.test(trimmed) || /^\s*Nacked-by:/i.test(trimmed) || /^NAK\b/.test(trimmed)) found.push("rejected");
     // "changes requested" also comes as "changes-requested" (Patchwork bot: "pw-bot: changes-requested").
-    if (/\bchanges[ -]requested\b/i.test(trimmed) || /\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed)) {
+    // "Please fix your email quoting" is about how the reviewer's mail was written, not the patch: it is not
+    // a request to change the code, so it is not counted (the author may still have to resend, but that is
+    // a mailing problem, which the summary shows as a plain reply instead).
+    const requestsChange = /\bchanges[ -]requested\b/i.test(trimmed)
+      || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed) && !MAIL_FORMAT_RE.test(trimmed));
+    if (requestsChange) {
       found.push("changes_requested");
     }
     if (/^\W*withdrawn\b/i.test(trimmed) || /\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed)) found.push("withdrawn");
@@ -163,7 +174,10 @@ function hitsOf(lines: string[]): VerdictHit[] {
     // The commit usually sits on the same line or on a link line right after the verdict.
     const nearby = [trimmed, ...lines.slice(position + 1, position + 8).map((l) => l.trim())].join("\n");
     // A bare full SHA right after the verdict (e.g. ".../linus/<sha>") is accepted too.
-    const commit = commitIdOf(nearby) ?? /\b([0-9a-f]{40})\b/.exec(nearby)?.[1] ?? messageCommit;
+    // A bare full SHA counts only outside a URL query string: "...doc.rst?id=<sha>" names a file's revision,
+    // not the commit that applied the patch.
+    const bareSha = /\b([0-9a-f]{40})\b/.exec(nearby.replace(/\?\S*/g, ""))?.[1];
+    const commit = commitIdOf(nearby) ?? bareSha ?? messageCommit;
     const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
     for (const verdict of found) hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch });
   }
@@ -188,7 +202,6 @@ export function commitIdOf(text: string): string | null {
     /\bcommit:?\s*([0-9a-f]{7,40})\b/i,
     /git\.kernel\.org\/\S*?\/c\/([0-9a-f]{7,40})\b/i,
     /\bcommit\/(?:\?id=)?([0-9a-f]{7,40})\b/i,
-    /\bid=([0-9a-f]{40})\b/i
   ];
   for (const re of patterns) {
     const m = re.exec(text);

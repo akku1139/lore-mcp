@@ -5,7 +5,12 @@ import type { PatchStatus } from "./status";
 
 export const SUMMARY_LIMITS = { timeline: 200, participants: 50, decisions: 50, questions: 30 } as const;
 
-export type TimelineKind = "cover" | "patch" | "review" | "decision" | "question" | "reply";
+/**
+ * cover / patch: a posting. review / decision / question: a reply that says something specific. reply: any
+ * other reply. pull_request / announcement: a top-level posting of that kind. other: anything else (a
+ * top-level discussion). A top-level message is never called a reply.
+ */
+export type TimelineKind = "cover" | "patch" | "review" | "decision" | "question" | "reply" | "pull_request" | "announcement" | "other";
 
 export interface ThreadSummary {
   message_id: string | null;
@@ -78,10 +83,15 @@ function uniqueDecisions<T extends { message_id: string | null; verdict: string;
 function kindOf(r: ThreadRecord): TimelineKind {
   if (r.subject_info.isPatch && r.subject_info.index === 0) return "cover";
   if (r.subject_info.isPatch) return "patch";
+  const isReply = r.subject_info.isReply || r.in_reply_to !== null;
   if (r.trailers.some((t) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) return "review";
   if (r.verdicts.length > 0) return "decision";
-  if (r.questions.length > 0) return "question";
-  return "reply";
+  if (isReply && r.questions.length > 0) return "question";
+  if (isReply) return "reply";
+  const subject = r.subject ?? "";
+  if (/\b(pull[ -]request|git pull)\b/i.test(subject)) return "pull_request";
+  if (/\[ANNOUNCE\]|\bannounc|\brelease notice\b|\breleased?\b/i.test(subject)) return "announcement";
+  return "other";
 }
 
 /**
