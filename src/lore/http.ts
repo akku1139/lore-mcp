@@ -21,8 +21,7 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
   try {
     const response = await fetch(url, {
       headers: {
-        // Accept: accept,
-        Accept: "*/*",
+        Accept: accept,
         "User-Agent": USER_AGENT
       },
       signal: controller.signal,

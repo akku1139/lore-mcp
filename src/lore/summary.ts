@@ -11,8 +11,13 @@ export interface ThreadSummary {
   message_id: string | null;
   subject: string | null;
   message_count: number;
+  /** Earliest message by its Date header (ties by archive order). */
   first_post: { message_id: string | null; from: string; date: string | null } | null;
+  /** Latest message by its Date header. */
   last_message: { message_id: string | null; from: string; date: string | null } | null;
+  /** First and last entries in archive order (lore's order), which need not match the Date order. */
+  archive_first: { message_id: string | null; from: string; date: string | null } | null;
+  archive_last: { message_id: string | null; from: string; date: string | null } | null;
   participants: Array<{ email: string; name: string; messages: number }>;
   participants_truncated: boolean;
   series: { version: number | null; total: number | null; cover_message_id: string | null } | null;
@@ -90,8 +95,18 @@ export function summarizeThread(
   statuses: PatchStatus[] = []
 ): ThreadSummary {
   const notes: string[] = [];
-  const first = records[0] ?? null;
-  const last = records[records.length - 1] ?? null;
+  const archiveFirst = records[0] ?? null;
+  const archiveLast = records[records.length - 1] ?? null;
+  // Time order comes from the Date headers. Archive order can differ (a series is archived in several batches).
+  const timeOf = (r: ThreadRecord): number | null => {
+    const t = r.date ? Date.parse(r.date) : Number.NaN;
+    return Number.isNaN(t) ? null : t;
+  };
+  const dated = records
+    .filter((r) => timeOf(r) !== null)
+    .sort((a, b) => timeOf(a)! - timeOf(b)! || a.index - b.index);
+  const first = dated[0] ?? archiveFirst;
+  const last = dated[dated.length - 1] ?? archiveLast;
 
   const counts = new Map<string, { email: string; name: string; messages: number }>();
   for (const r of records) {
@@ -164,6 +179,8 @@ export function summarizeThread(
     message_count: records.length,
     first_post: first ? { message_id: first.message_id, from: who(first), date: first.date } : null,
     last_message: last ? { message_id: last.message_id, from: who(last), date: last.date } : null,
+    archive_first: archiveFirst ? { message_id: archiveFirst.message_id, from: who(archiveFirst), date: archiveFirst.date } : null,
+    archive_last: archiveLast ? { message_id: archiveLast.message_id, from: who(archiveLast), date: archiveLast.date } : null,
     participants: participants.slice(0, SUMMARY_LIMITS.participants),
     participants_truncated: participants.length > SUMMARY_LIMITS.participants,
     series: series.is_series

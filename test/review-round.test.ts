@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeMid, recordOf } from "../src/lore/records";
 import { buildSeries } from "../src/lore/series";
 import { patchStatusesOf } from "../src/lore/status";
+import { summarizeThread } from "../src/lore/summary";
 import type { ParsedLoreMessage } from "../src/lore/types";
 
 const msg = (id: string, subject: string, body: string, inReplyTo: string | null = null, refs: string | null = null): ParsedLoreMessage => ({
@@ -80,5 +81,65 @@ describe("superseded needs the same series size", () => {
     const records = [v2c, v2, v3c, v3].map((m, i) => recordOf(i, m));
     const report = patchStatusesOf(records, buildSeries(records, "v2@x"), records[0]!).patches[0]!;
     expect(report.superseded_by).toBeNull();
+  });
+});
+
+describe("the series of the target, not the first cover letter", () => {
+  const coverA = msg("ca@x", "[PATCH v2 0/2] clk: alpha", "cover A");
+  const a1 = msg("a1@x", "[PATCH v2 1/2] clk: alpha one", "a one", "ca@x", "<ca@x>");
+  const a2 = msg("a2@x", "[PATCH v2 2/2] clk: alpha two", "a two", "a1@x", "<ca@x> <a1@x>");
+  const coverB = msg("cb@x", "[PATCH v2 0/2] gpio: beta", "cover B");
+  const b1 = msg("b1@x", "[PATCH v2 1/2] gpio: beta one", "b one", "cb@x", "<cb@x>");
+  const b2 = msg("b2@x", "[PATCH v2 2/2] gpio: beta two", "b two", "b1@x", "<cb@x> <b1@x>");
+  const records = [coverA, a1, a2, coverB, b1, b2].map((m, i) => recordOf(i, m));
+
+  it("a target in series B gets series B, even though series A's cover comes first in the thread", () => {
+    const series = buildSeries(records, "b1@x");
+    expect(series.cover_letter?.message_id).toBe("cb@x");
+    expect(series.patches.map((p) => p.message_id)).toEqual(["b1@x", "b2@x"]);
+  });
+
+  it("a target in series B's second patch is also series B", () => {
+    expect(buildSeries(records, "b2@x").cover_letter?.message_id).toBe("cb@x");
+  });
+
+  it("with two covers and an unlinked target, no cover is adopted and the ambiguity is reported", () => {
+    const loose = msg("loose@x", "[PATCH v2 1/2] misc: loose", "no links");
+    const recs = [coverA, coverB, loose].map((m, i) => recordOf(i, m));
+    const series = buildSeries(recs, "loose@x");
+    expect(series.cover_letter).toBeNull();
+    expect(series.notes.join(" ")).toMatch(/cover letters of v2 .* cannot be identified/);
+  });
+});
+
+describe("superseded is tied to the series, not only to index and size", () => {
+  const v2c = msg("v2c@x", "[PATCH v2 0/2] clk: alpha", "c");
+  const v2p = msg("v2p@x", "[PATCH v2 1/2] clk: alpha one", "one", "v2c@x", "<v2c@x>");
+  it("a v3 re-post of the same series (same cover title, same size) supersedes v2", () => {
+    const v3c = msg("v3c@x", "[PATCH v3 0/2] clk: alpha", "c3");
+    const v3p = msg("v3p@x", "[PATCH v3 1/2] clk: alpha one", "one again", "v3c@x", "<v3c@x>");
+    const records = [v2c, v2p, v3c, v3p].map((m, i) => recordOf(i, m));
+    expect(patchStatusesOf(records, buildSeries(records, "v2p@x"), records[0]!).patches[0]!.superseded_by).toBe("v3p@x");
+  });
+  it("an unrelated v3 1/2 from another series (different cover title, same size) does not supersede", () => {
+    const v3c = msg("v3c@x", "[PATCH v3 0/2] gpio: beta", "other");
+    const v3p = msg("v3p@x", "[PATCH v3 1/2] gpio: beta one", "other one", "v3c@x", "<v3c@x>");
+    const records = [v2c, v2p, v3c, v3p].map((m, i) => recordOf(i, m));
+    expect(patchStatusesOf(records, buildSeries(records, "v2p@x"), records[0]!).patches[0]!.superseded_by).toBeNull();
+  });
+});
+
+describe("summary: first and last by Date, archive order reported separately", () => {
+  it("first_post is the earliest Date even when archive order starts elsewhere", () => {
+    const at = (id: string, date: string, subject: string) => ({ ...msg(id, subject, "x"), date });
+    const records = [
+      at("p4@x", "Tue, 10 Mar 2026 15:20:12 +0000", "[PATCH 4/5] d"),
+      at("p1@x", "Tue, 10 Mar 2026 15:20:09 +0000", "[PATCH 1/5] a"),
+      at("c@x", "Tue, 10 Mar 2026 15:20:08 +0000", "[PATCH 0/5] cover")
+    ].map((m, i) => recordOf(i, m));
+    const s = summarizeThread(records, buildSeries([], null), "p4@x");
+    expect(s.first_post?.message_id).toBe("c@x");
+    expect(s.last_message?.message_id).toBe("p4@x");
+    expect(s.archive_first?.message_id).toBe("p4@x");
   });
 });

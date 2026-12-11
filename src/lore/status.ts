@@ -236,13 +236,21 @@ export function patchStatusesOf(
     })();
 
     // Superseded: a later version of the same patch (same index and total) exists in the thread.
-    // A newer version supersedes this patch only if it belongs to a series of the same size.
-    const newer = records.find((r) =>
-      r.subject_info.isPatch && r.subject_info.index === patch.index &&
-      r.subject_info.index !== null &&
-      (r.subject_info.version ?? 0) > (patch.version ?? 0) &&
-      (patch.total === null || r.subject_info.total === null || r.subject_info.total === patch.total)
-    );
+    // A newer version supersedes this patch only when it is the same series, re-posted: same patch number and
+    // size, and linked to a cover letter with the same title as this series' cover. Without a cover letter
+    // there is no series identity to compare, so nothing is claimed.
+    const family = cover ? cover.subject_info.clean.toLowerCase() : null;
+    const newer = family === null ? undefined : records.find((r) => {
+      if (!(r.subject_info.isPatch && r.subject_info.index !== null && r.subject_info.index === patch.index)) return false;
+      if ((r.subject_info.version ?? 0) <= (patch.version ?? 0)) return false;
+      if (!(patch.total === null || r.subject_info.total === null || r.subject_info.total === patch.total)) return false;
+      const newerCovers = records.filter((c) =>
+        c.subject_info.index === 0 && c.message_id !== null &&
+        c.subject_info.version === r.subject_info.version &&
+        c.subject_info.clean.toLowerCase() === family
+      );
+      return newerCovers.some((c) => r.references.includes(c.message_id!) || r.in_reply_to === c.message_id);
+    });
     const supersededBy = newer?.message_id ?? null;
 
     const states = new Set<PatchState>();

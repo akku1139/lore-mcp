@@ -121,19 +121,15 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
     ?? null;
 
   const notes: string[] = [];
-  const cover = sameVersion.find((r) => r.subject_info.index === 0) ?? null;
 
-  // A thread can hold two series of the same version. With a cover letter, a patch belongs to it only
-  // when it is linked to the cover: In-Reply-To or References reach the cover through other members.
-  // Postings that are not linked are left out and reported in notes.
-  const pool = (() => {
-    if (!cover || !cover.message_id) return sameVersion.filter((r) => r.subject_info.index !== 0);
-    const members = new Set<string>([cover.message_id]);
+  // Postings of this version reachable from `root` through In-Reply-To / References (root included).
+  const linkedFrom = (root: string): Set<string> => {
+    const members = new Set<string>([root]);
     let grew = true;
     while (grew) {
       grew = false;
       for (const r of sameVersion) {
-        if (r.subject_info.index === 0 || r.message_id === null || members.has(r.message_id)) continue;
+        if (r.message_id === null || members.has(r.message_id)) continue;
         const links = [r.in_reply_to, ...r.references].filter((l): l is string => l !== null);
         if (links.some((l) => members.has(l))) {
           members.add(r.message_id);
@@ -141,19 +137,49 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
         }
       }
     }
-    // No posting links to this cover (e.g. sent with --no-thread): linkage tells us nothing, so use them all.
-    if (members.size === 1) return sameVersion.filter((r) => r.subject_info.index !== 0);
-    const outside = sameVersion.filter((r) =>
-      r.subject_info.index !== 0 && (r.message_id === null || !members.has(r.message_id))
-    );
-    if (outside.length > 0) {
-      notes.push(
-        `${outside.length} posting(s) of v${version} are not linked to this cover letter and are not part of this series` +
-        ` (patch numbers ${outside.map((r) => r.subject_info.index ?? "?").join(", ")})`
+    return members;
+  };
+
+  // The cover letter of the target's series is the one the target is linked to. A thread can hold several
+  // series of the same version, so the first cover letter is never adopted by default.
+  const covers = sameVersion.filter((r) => r.subject_info.index === 0 && r.message_id !== null);
+  let cover: ThreadRecord | null = null;
+  if (target.subject_info.index === 0) {
+    cover = target;
+  } else {
+    cover = covers.find((c) => linkedFrom(c.message_id!).has(target.message_id!)) ?? null;
+    if (!cover && covers.length === 1) cover = covers[0]!; // the only cover in the thread, target unlinked
+  }
+
+  const pool = ((): ThreadRecord[] => {
+    if (cover && cover.message_id) {
+      const members = linkedFrom(cover.message_id);
+      // No posting links to this cover (e.g. sent with --no-thread): linkage tells us nothing, so use them all.
+      if (members.size === 1) return sameVersion.filter((r) => r.subject_info.index !== 0);
+      const outside = sameVersion.filter((r) =>
+        r.subject_info.index !== 0 && (r.message_id === null || !members.has(r.message_id))
       );
+      if (outside.length > 0) {
+        notes.push(
+          `${outside.length} posting(s) of v${version} are not linked to this cover letter and are not part of this series` +
+          ` (patch numbers ${outside.map((r) => r.subject_info.index ?? "?").join(", ")})`
+        );
+      }
+      return sameVersion.filter((r) => r.subject_info.index !== 0 && r.message_id !== null && members.has(r.message_id));
     }
-    return sameVersion.filter((r) => r.subject_info.index !== 0 && r.message_id !== null && members.has(r.message_id));
+    if (covers.length === 0) {
+      // No cover letter at all: the postings of this version are the series.
+      return sameVersion.filter((r) => r.subject_info.index !== 0);
+    }
+    // Several cover letters, none linked to the target: the series cannot be determined from links alone.
+    notes.push(
+      `${covers.length} cover letters of v${version} are in this thread and the target is not linked to any of them; ` +
+      "the series cannot be identified, so only postings linked to the target are listed"
+    );
+    const reachable = linkedFrom(target.message_id!);
+    return sameVersion.filter((r) => r.subject_info.index !== 0 && r.message_id !== null && reachable.has(r.message_id));
   })();
+
   // One entry per patch number: the first posting in archive order. Later postings with the same
   // number (resends, typo fixes) are counted in notes rather than listed twice.
   const firstByIndex = new Map<number | null, ThreadRecord>();

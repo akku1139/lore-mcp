@@ -19,7 +19,7 @@ It deliberately does not mirror or index the archive. All search and message dat
 - Upstream requests time out after 15 seconds.
 - Search: `group_by_thread` groups hits by normalized subject. This is approximate (lore's Atom has no thread id), and the response says so.
 - Atom response: read as a stream; only the requested entries are kept, and each entry's `<content>` is cut to a short snippet. A 32 MiB stream cap bounds the worst case.
-- Raw message: 2 MiB maximum, with body and raw text independently clipped for tool output.
+- Raw message: 16 MiB maximum fetched (one message is held in memory); the body and raw text returned to the tool are clipped independently (100,000 characters each).
 - Thread mbox: streamed. The guards are 32 MiB compressed and 64 MiB decompressed (time and CPU bounds, not memory: messages are parsed one at a time, and a page keeps at most 16 MiB of raw message bytes).
 - Thread output: paged (default 10 messages per page, max 50); default body is a 1,000-character preview per message and a 60,000-character budget per page.
 - MIME parser nesting, headers, parts, forwarded-message nesting, and forwarded-address counts are bounded.
@@ -36,41 +36,26 @@ pnpm typecheck
 pnpm test
 ```
 
-Copy `.dev.vars.example` to `.dev.vars` (the latter is gitignored), then set a local token:
-
-```sh
-cp .dev.vars.example .dev.vars
-```
-
-```dotenv
-MCP_AUTH_TOKEN=replace-with-a-long-random-token
-```
-
-Generate a token with:
-
-```sh
-openssl rand -hex 32
-```
-
 Run locally:
 
 ```sh
 pnpm dev
 ```
 
-The MCP endpoint is `http://localhost:8787/mcp`. Send `Authorization: Bearer <token>` on every MCP request.
+The MCP endpoint is `http://localhost:8787/mcp`. No authentication is required.
 
 ## Deploy
 
-```sh
-pnpm wrangler login
-pnpm wrangler secret put MCP_AUTH_TOKEN
-pnpm deploy
-```
+Two deploy targets run the same handler (`src/index.ts`):
 
-The deployed endpoint is `https://<worker-name>.<account>.workers.dev/mcp`.
+- Cloudflare Workers: `pnpm deploy` (endpoint `https://<worker-name>.<account>.workers.dev/mcp`).
+- Vercel: pushes to `main` deploy automatically; the endpoint is `https://<project>.vercel.app/api/mcp`.
 
-The bearer token is required even when running locally. This avoids accidentally deploying an unauthenticated public proxy that can relay arbitrary archive searches and large thread downloads. CORS is not authentication.
+### Authentication: intentionally disabled
+
+Authentication is disabled on purpose. The server is a public, read-only relay of public lore.kernel.org data. OAuth is not implemented, so the choice is between OAuth and no authentication. The bearer-token check in `src/index.ts` is commented out, and the tests assert that requests without a token succeed.
+
+Because the endpoint is public, abuse (repeated large thread downloads, heavy searches) is limited at the platform level instead: configure a rate-limit rule for the Worker route (Cloudflare) or the Vercel project (Firewall rate limiting). Re-enable the token check and set `MCP_AUTH_TOKEN` if the endpoint should become private.
 
 ## Dependency choices
 
@@ -92,4 +77,4 @@ The Worker uses `DecompressionStream("gzip")`, which is part of the Workers runt
 - No alternate lore mirror is attempted. HTTP 404/429 and non-success upstream statuses are surfaced as tool errors.
 - The test suite covers URL validation, Atom extraction, and mboxrd splitting/unescaping. Live lore requests and a deployed Workers run are not performed by these tests.
 
-For a protocol-level smoke test, run the Worker and connect with an MCP client that can send the bearer Authorization header, then call `lore_search` against `all` with a narrow query.
+For a protocol-level smoke test, connect an MCP client to the endpoint and call `lore_search` against `all` with a narrow query.

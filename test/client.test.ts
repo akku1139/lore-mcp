@@ -54,3 +54,15 @@ describe("searchLore empty results", () => {
     expect((error as { kind?: string }).kind).toBe("not_found");
   });
 });
+
+describe("upstream Accept negotiation", () => {
+  it("sends the Accept header each caller asks for", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
+      seen.push(String((init?.headers as Record<string, string>)?.Accept));
+      return new Response("</feed>", { status: 200, headers: { "content-type": "application/atom+xml" } });
+    }));
+    await searchLore({ list: "all", query: "x", limit: 1, offset: 0 });
+    expect(seen[0]).toMatch(/application\/atom\+xml/);
+  });
+});
