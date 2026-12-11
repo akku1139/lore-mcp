@@ -19,7 +19,7 @@ describe("series-level evidence", () => {
   it("lists each series-wide reply once and reports it as series state, not per patch", async () => {
     const records = (await threadFixture("ccf-35-patch.mbox.gz")).map((m, i) => recordOf(i, m));
     const series = buildSeries(records, "20261013151734.3177690-1-akkun11.open@gmail.com");
-    const report = patchStatusesOf(records, series, records.find((r) => r.subject_info.index === 0) ?? null);
+    const report = patchStatusesOf(records, series);
     const keys = report.series_evidence.map((e) => `${e.message_id}|${e.line}`);
     expect(new Set(keys).size).toBe(keys.length);
     for (const p of report.patches) expect(p.evidence.every((e) => e.attribution !== "series_reply")).toBe(true);
@@ -42,7 +42,7 @@ describe("applied commit", () => {
   it("carries the notice branch to each listed patch", async () => {
     const records = (await threadFixture("ccf-35-patch.mbox.gz")).map((m, i) => recordOf(i, m));
     const series = buildSeries(records, "20261013151734.3177690-1-akkun11.open@gmail.com");
-    const report = patchStatusesOf(records, series, records.find((r) => r.subject_info.index === 0) ?? null);
+    const report = patchStatusesOf(records, series);
     const one = report.patches.find((p) => p.index === 1)!;
     expect(one.applied?.branch).toBe("v7.4-next/clk");
     expect(one.applied?.commit).toBe("3c764a2e704fad616a96bcba09290fcd4344caeb");
@@ -60,7 +60,7 @@ describe("open questions are judged by the patch they concern", () => {
   function summaryOf(messages: ParsedLoreMessage[], questionRecordIndex = 1) {
     const records = messages.map((m, i) => recordOf(i, m));
     const series = buildSeries(records, "p@x");
-    const statuses = patchStatusesOf(records, series, null).patches;
+    const statuses = patchStatusesOf(records, series).patches;
     return summarizeThread(records, series, "p@x", statuses).open_questions.filter((q) => q.message_id === "q@x" || questionRecordIndex >= 0);
   }
 
@@ -97,7 +97,7 @@ describe("applied notice lists", () => {
       "c@x");
     const records = [cover, patchA, patchB, notice].map((m, i) => recordOf(i, m));
     const series = buildSeries(records, "a@x");
-    const report = patchStatusesOf(records, series, null).patches;
+    const report = patchStatusesOf(records, series).patches;
     const one = report.find((p) => p.index === 1)!;
     const two = report.find((p) => p.index === 2)!;
     expect(one.state).toBe("applied");
@@ -150,7 +150,7 @@ describe("CCF partial application on real data", () => {
   it("applies the 30 listed patches and leaves 15, 30, 32, 33, 34 unapplied", async () => {
     const records = (await threadFixture("ccf-35-patch.mbox.gz")).map((m, i) => recordOf(i, m));
     const series = buildSeries(records, "20261013151734.3177690-1-akkun11.open@gmail.com");
-    const report = patchStatusesOf(records, series, records.find((r) => r.subject_info.index === 0) ?? null);
+    const report = patchStatusesOf(records, series);
     const applied = report.patches.filter((p) => p.state === "applied").map((p) => p.index);
     const notApplied = report.patches.filter((p) => p.state !== "applied").map((p) => p.index);
     expect(applied).toEqual([1,2,3,4,5,6,7,8,9,10,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,27,28,29,31,35]);
@@ -167,14 +167,14 @@ describe("version and series-wide rules", () => {
   it("does not count a reviewer's Reviewed-by on v1 for v2 of the same patch", () => {
     const old = msg("r1@x", ["Rev", "rev@x"], "Re: [PATCH v1 1/2] clk: fix 1", "Reviewed-by: Rev <rev@x>", "p1v1@x");
     const records = [cover(2), p(1, 2, "p1v2@x"), p(2, 2, "p2v2@x"), old].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x")).patches;
     expect(report.find((x) => x.index === 1)!.reviews).toEqual([]);
   });
 
   it("keeps an untagged reply's Reviewed-by for the patch it answers", () => {
     const reply = msg("r2@x", ["Rev", "rev@x"], "Re: [PATCH v2 1/2] clk: fix 1", "Reviewed-by: Rev <rev@x>", "p1v2@x");
     const records = [cover(2), p(1, 2, "p1v2@x"), p(2, 2, "p2v2@x"), reply].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x")).patches;
     expect(report.find((x) => x.index === 1)!.reviews).toEqual([expect.objectContaining({ name: "Reviewed-by" })]);
   });
 
@@ -182,7 +182,7 @@ describe("version and series-wide rules", () => {
     const nak = msg("nak@x", ["Maint", "m@x"], "Re: [PATCH v2 0/2] clk: fixes",
       "Nacked-by: Maint <m@x>\n\nNot for this cycle, see 1/2 and 2/2.", "c2@x");
     const records = [cover(2), p(1, 2, "p1v2@x"), p(2, 2, "p2v2@x"), nak].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1v2@x")).patches;
     expect(report.map((x) => x.state)).toEqual(["rejected", "rejected"]);
   });
 });
@@ -199,7 +199,7 @@ describe("series rejection through a reply chain", () => {
       references: "<c@x> <p1@x> <mid@x>"
     };
     const records = [cover, p1, p2, mid, nak].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x")).patches;
     expect(report.map((p) => p.state)).toEqual(["rejected", "rejected"]);
   });
 
@@ -209,7 +209,7 @@ describe("series rejection through a reply chain", () => {
       references: "<c@x> <p1@x>"
     };
     const records = [cover, p1, p2, nak].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x")).patches;
     expect(report.find((p) => p.index === 1)!.state).toBe("rejected");
     expect(report.find((p) => p.index === 2)!.state).toBe("posted");
   });
@@ -222,7 +222,7 @@ describe("duplicate archive copies and placeholder references", () => {
     const p2 = msg("p2@x", ["Dev", "dev@x"], "[RFC PATCH v2 2/2] RDMA: two", "two", "c@x");
     const nak = { ...msg("nak@x", ["Lorenzo", "ljs@x"], "Re: [RFC PATCH v2 0/2] RDMA: prepare", "Nacked-by: Lorenzo <ljs@x>", "c@x") };
     const records = [cover, p1, p2, nak, { ...nak }].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x")).patches;
     for (const p of report) {
       expect(p.evidence.filter((e) => e.message_id === "nak@x")).toHaveLength(1);
     }
@@ -233,7 +233,7 @@ describe("duplicate archive copies and placeholder references", () => {
     const ghost = records.find((r) => r.references.some((id) => id.endsWith("@protonmail.internalid")));
     expect(ghost).toBeDefined();
     const series = buildSeries(records, "20261209122150.62736-1-akkun11.open@gmail.com");
-    const target = patchStatusesOf(records, series, null).patches[0]!;
+    const target = patchStatusesOf(records, series).patches[0]!;
     expect(target.state).toBe("applied");
     expect(target.applied?.commit).toBe("4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa");
   });
@@ -251,7 +251,7 @@ describe("placeholder References and the series-wide path (cover passed)", () =>
       "<ghost@protonmail.internalid> <c@x>"
     );
     const records = [cover, p1, p2, nak].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x")).patches;
     expect(report.map((p) => p.state)).toEqual(["rejected", "rejected"]);
   });
 
@@ -261,7 +261,7 @@ describe("placeholder References and the series-wide path (cover passed)", () =>
       "<ghost@protonmail.internalid>"
     );
     const records = [cover, p1, p2, nak].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x")).patches;
     expect(report.map((p) => p.state)).toEqual(["posted", "posted"]);
   });
 });

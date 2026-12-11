@@ -144,11 +144,21 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
   // series of the same version, so the first cover letter is never adopted by default.
   const covers = sameVersion.filter((r) => r.subject_info.index === 0 && r.message_id !== null);
   let cover: ThreadRecord | null = null;
+  let linkedToCovers = 0;
   if (target.subject_info.index === 0) {
     cover = target;
   } else {
-    cover = covers.find((c) => linkedFrom(c.message_id!).has(target.message_id!)) ?? null;
-    if (!cover && covers.length === 1) cover = covers[0]!; // the only cover in the thread, target unlinked
+    const linked = covers.filter((c) => linkedFrom(c.message_id!).has(target.message_id!));
+    linkedToCovers = linked.length;
+    if (linked.length === 1) {
+      cover = linked[0]!;
+    } else if (linked.length > 1) {
+      // Linked to several covers (shared References chain): which series it belongs to is not decidable.
+      cover = null;
+      notes.push(`the target is linked to ${linked.length} cover letters of v${version}; the series is ambiguous and no cover letter is chosen`);
+    } else if (covers.length === 1) {
+      cover = covers[0]!; // the only cover in the thread, target unlinked
+    }
   }
 
   const pool = ((): ThreadRecord[] => {
@@ -172,10 +182,12 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
       return sameVersion.filter((r) => r.subject_info.index !== 0);
     }
     // Several cover letters, none linked to the target: the series cannot be determined from links alone.
-    notes.push(
-      `${covers.length} cover letters of v${version} are in this thread and the target is not linked to any of them; ` +
-      "the series cannot be identified, so only postings linked to the target are listed"
-    );
+    if (linkedToCovers === 0) {
+      notes.push(
+        `${covers.length} cover letters of v${version} are in this thread and the target is not linked to any of them; ` +
+        "the series cannot be identified, so only postings linked to the target are listed"
+      );
+    }
     const reachable = linkedFrom(target.message_id!);
     return sameVersion.filter((r) => r.subject_info.index !== 0 && r.message_id !== null && reachable.has(r.message_id));
   })();

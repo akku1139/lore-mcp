@@ -60,7 +60,7 @@ describe("patch status with evidence", () => {
     const records = await recordsOf("rnull-spdx.mbox.gz");
     const mid = "20261209122150.62736-1-akkun11.open@gmail.com";
     const series = buildSeries(records, mid);
-    const report = patchStatusesOf(records, series, null);
+    const report = patchStatusesOf(records, series);
     const target = report.patches.find((p) => p.message_id === mid)!;
     expect(target.state).toBe("applied");
     expect(target.applied?.commit).toBe("4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa");
@@ -73,7 +73,7 @@ describe("patch status with evidence", () => {
   it("PowerVR: nothing is reported as applied or queued without a status line", async () => {
     const records = await recordsOf("powervr-sgx-v1.mbox.gz");
     const series = buildSeries(records, "20261112-powervr-sgx-v1-0-c69b84bac011@telaak.dev");
-    const report = patchStatusesOf(records, series, null);
+    const report = patchStatusesOf(records, series);
     expect(report.patches.some((p) => p.state === "applied" || p.state === "queued")).toBe(false);
   });
 });

@@ -138,11 +138,11 @@ function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
   });
 }
 
-export function patchStatusesOf(
-  records: ThreadRecord[],
-  series: SeriesResult,
-  cover: ThreadRecord | null
-): StatusReport {
+export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): StatusReport {
+  // The series is the single source of identity: its cover letter is looked up by the Message-ID it
+  // was built from, never re-chosen by version here.
+  const coverMid = series.cover_letter?.message_id ?? null;
+  const cover = coverMid ? records.find((r) => r.message_id === coverMid) ?? null : null;
   const byMid = new Map(records.filter((r) => r.message_id).map((r) => [r.message_id!, r]));
   const others = records.filter((r) => !r.subject_info.isPatch);
   const series_patches = series.patches;

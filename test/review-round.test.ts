@@ -43,7 +43,7 @@ describe("Applied notice subject matching", () => {
     // can attribute the patch, and the title differs, so it must not count as applied.
     const n = msg("n@x", "Applied to clk-next", "Applied, thanks!\n\n[1/1] net: selftests: run reuseport in an isolated netns\ncommit: " + "a".repeat(40));
     const records = [p, n].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "p2@x"), null).patches[0]!;
+    const report = patchStatusesOf(records, buildSeries(records, "p2@x")).patches[0]!;
     expect(report.state).toBe("possibly_applied");
   });
 });
@@ -79,7 +79,7 @@ describe("superseded needs the same series size", () => {
     const v3 = msg("v3@x", "[PATCH v3 1/3] clk: other", "other");
     const v3c = msg("v3c@x", "[PATCH v3 0/3] clk: other cover", "c");
     const records = [v2c, v2, v3c, v3].map((m, i) => recordOf(i, m));
-    const report = patchStatusesOf(records, buildSeries(records, "v2@x"), records[0]!).patches[0]!;
+    const report = patchStatusesOf(records, buildSeries(records, "v2@x")).patches[0]!;
     expect(report.superseded_by).toBeNull();
   });
 });
@@ -119,13 +119,13 @@ describe("superseded is tied to the series, not only to index and size", () => {
     const v3c = msg("v3c@x", "[PATCH v3 0/2] clk: alpha", "c3");
     const v3p = msg("v3p@x", "[PATCH v3 1/2] clk: alpha one", "one again", "v3c@x", "<v3c@x>");
     const records = [v2c, v2p, v3c, v3p].map((m, i) => recordOf(i, m));
-    expect(patchStatusesOf(records, buildSeries(records, "v2p@x"), records[0]!).patches[0]!.superseded_by).toBe("v3p@x");
+    expect(patchStatusesOf(records, buildSeries(records, "v2p@x")).patches[0]!.superseded_by).toBe("v3p@x");
   });
   it("an unrelated v3 1/2 from another series (different cover title, same size) does not supersede", () => {
     const v3c = msg("v3c@x", "[PATCH v3 0/2] gpio: beta", "other");
     const v3p = msg("v3p@x", "[PATCH v3 1/2] gpio: beta one", "other one", "v3c@x", "<v3c@x>");
     const records = [v2c, v2p, v3c, v3p].map((m, i) => recordOf(i, m));
-    expect(patchStatusesOf(records, buildSeries(records, "v2p@x"), records[0]!).patches[0]!.superseded_by).toBeNull();
+    expect(patchStatusesOf(records, buildSeries(records, "v2p@x")).patches[0]!.superseded_by).toBeNull();
   });
 });
 

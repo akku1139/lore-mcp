@@ -6,6 +6,7 @@ import { groupBySubject } from "./lore/group";
 import { validateListName } from "./lore/message-id";
 import type { ThreadRecord } from "./lore/records";
 import { buildSeries } from "./lore/series";
+import { patchStatusResult, summaryResult } from "./lore/analysis";
 import { patchStatusesOf } from "./lore/status";
 import { summarizeThread } from "./lore/summary";
 import { THREAD_DEFAULTS } from "./lore/thread";
@@ -57,12 +58,6 @@ async function loadWithTarget(messageIdInput: string) {
   return { messageId, records, target };
 }
 
-/** The cover letter of the series (index 0) with the given version, if the thread has it. */
-function coverOf(records: ThreadRecord[], version: number | null): ThreadRecord | null {
-  return records.find((r) =>
-    r.subject_info.isPatch && r.subject_info.index === 0 && r.subject_info.version === version
-  ) ?? null;
-}
 
 const dateSchema = z
   .string()
@@ -213,20 +208,8 @@ export function createServer(): McpServer {
     },
     async ({ message_id }) => {
       try {
-        const { messageId, records, target } = await loadWithTarget(message_id);
-        if (!target || !target.subject_info.isPatch) {
-          throw new LoreError("the message is not a [PATCH] message in its thread", { kind: "invalid_input" });
-        }
-        const series = buildSeries(records, messageId);
-        const report = patchStatusesOf(records, series, coverOf(records, series.version));
-        return toolJson({
-          message_id: messageId,
-          series: { version: series.version, total: series.total, is_series: series.is_series, notes: series.notes },
-          target: report.patches.find((s) => s.message_id === messageId) ?? null,
-          patches: report.patches,
-          series_states: report.series_states,
-          series_evidence: report.series_evidence
-        });
+        const { messageId, records } = await loadWithTarget(message_id);
+        return toolJson(patchStatusResult(records, messageId));
       } catch (error) {
         return toolError(error);
       }
@@ -246,14 +229,8 @@ export function createServer(): McpServer {
     },
     async ({ message_id }) => {
       try {
-        const { messageId, records, target } = await loadWithTarget(message_id);
-        // The series is taken from the message itself if it is a patch, otherwise from the thread's first patch.
-        const anchor = target && target.subject_info.isPatch
-          ? messageId
-          : records.find((r) => r.subject_info.isPatch)?.message_id ?? null;
-        const series = anchor ? buildSeries(records, anchor) : buildSeries([], null);
-        const statuses = series.is_series ? patchStatusesOf(records, series, coverOf(records, series.version)).patches : [];
-        return toolJson(summarizeThread(records, series, messageId, statuses));
+        const { messageId, records } = await loadWithTarget(message_id);
+        return toolJson(summaryResult(records, messageId));
       } catch (error) {
         return toolError(error);
       }
