@@ -238,3 +238,30 @@ describe("duplicate archive copies and placeholder references", () => {
     expect(target.applied?.commit).toBe("4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa");
   });
 });
+
+describe("placeholder References and the series-wide path (cover passed)", () => {
+  const cover = msg("c@x", ["Dev", "dev@x"], "[RFC PATCH v2 0/2] RDMA: prepare", "cover");
+  const p1 = msg("p1@x", ["Dev", "dev@x"], "[RFC PATCH v2 1/2] RDMA: one", "one", "c@x");
+  const p2 = msg("p2@x", ["Dev", "dev@x"], "[RFC PATCH v2 2/2] RDMA: two", "two", "c@x");
+  const withRefs = (m: ParsedLoreMessage, refs: string) => ({ ...m, references: refs });
+
+  it("ghost ID plus the real cover in References: a NAK is series-wide and rejects every patch", () => {
+    const nak = withRefs(
+      msg("nak@x", ["Lorenzo", "ljs@x"], "Re: [RFC PATCH v2 0/2] RDMA: prepare", "Nacked-by: Lorenzo <ljs@x>", "ghost@protonmail.internalid"),
+      "<ghost@protonmail.internalid> <c@x>"
+    );
+    const records = [cover, p1, p2, nak].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    expect(report.map((p) => p.state)).toEqual(["rejected", "rejected"]);
+  });
+
+  it("ghost ID only in References: the NAK is not treated as series-wide", () => {
+    const nak = withRefs(
+      msg("nak2@x", ["Lorenzo", "ljs@x"], "Re: [RFC PATCH v2 0/2] RDMA: prepare", "Nacked-by: Lorenzo <ljs@x>", null),
+      "<ghost@protonmail.internalid>"
+    );
+    const records = [cover, p1, p2, nak].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    expect(report.map((p) => p.state)).toEqual(["posted", "posted"]);
+  });
+});
