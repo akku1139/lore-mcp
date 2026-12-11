@@ -121,6 +121,20 @@ export interface StatusReport {
   series_states: PatchState[];
 }
 
+/**
+ * Drop repeats of the same message. One mail delivered to two lists is archived twice with the same
+ * Message-ID; it is one piece of evidence, not two.
+ */
+function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const k = key(item);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 export function patchStatusesOf(
   records: ThreadRecord[],
   series: SeriesResult,
@@ -251,9 +265,9 @@ export function patchStatusesOf(
       states: PRIORITY.filter((s) => states.has(s)),
       applied,
       listed_in_applied_notice: listed,
-      reviews,
+      reviews: uniqueBy(reviews, (r) => `${r.name}|${r.value}|${r.message_id}`),
       superseded_by: supersededBy,
-      evidence,
+      evidence: uniqueBy(evidence, (e) => `${e.message_id}|${e.state}|${e.line}`),
       notes
     };
   });

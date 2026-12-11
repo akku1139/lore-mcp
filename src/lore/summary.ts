@@ -59,6 +59,17 @@ function patchOwnerOf(r: ThreadRecord, statuses: PatchStatus[]): PatchStatus | n
   return same.length === 1 ? same[0]! : null;
 }
 
+/** The same decision from the same message is one decision, even when that mail is archived twice. */
+function uniqueDecisions<T extends { message_id: string | null; verdict: string; line: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((d) => {
+    const k = `${d.message_id}|${d.verdict}|${d.line}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 function kindOf(r: ThreadRecord): TimelineKind {
   if (r.subject_info.isPatch && r.subject_info.index === 0) return "cover";
   if (r.subject_info.isPatch) return "patch";
@@ -101,7 +112,7 @@ export function summarizeThread(
     kind: kindOf(r)
   }));
 
-  const decisionsAll = records.flatMap((r) =>
+  const decisionsAll = uniqueDecisions(records.flatMap((r) =>
     r.verdicts.map((v) => ({
       verdict: v.verdict,
       message_id: r.message_id,
@@ -111,7 +122,7 @@ export function summarizeThread(
       commit: v.commit,
       branch: v.branch
     }))
-  );
+  ));
 
   // A direct reply from someone else closes a question. Otherwise the question is judged by the patch
   // it concerns: if that patch is applied, it is possibly answered (the applied notice is the evidence);

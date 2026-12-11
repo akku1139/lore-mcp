@@ -214,3 +214,27 @@ describe("series rejection through a reply chain", () => {
     expect(report.find((p) => p.index === 2)!.state).toBe("posted");
   });
 });
+
+describe("duplicate archive copies and placeholder references", () => {
+  it("one NAK archived twice (two lists, same Message-ID) is one piece of evidence per patch", () => {
+    const cover = msg("c@x", ["Dev", "dev@x"], "[RFC PATCH v2 0/2] RDMA: prepare", "cover");
+    const p1 = msg("p1@x", ["Dev", "dev@x"], "[RFC PATCH v2 1/2] RDMA: one", "one", "c@x");
+    const p2 = msg("p2@x", ["Dev", "dev@x"], "[RFC PATCH v2 2/2] RDMA: two", "two", "c@x");
+    const nak = { ...msg("nak@x", ["Lorenzo", "ljs@x"], "Re: [RFC PATCH v2 0/2] RDMA: prepare", "Nacked-by: Lorenzo <ljs@x>", "c@x") };
+    const records = [cover, p1, p2, nak, { ...nak }].map((m, i) => recordOf(i, m));
+    const report = patchStatusesOf(records, buildSeries(records, "p1@x"), records[0]!).patches;
+    for (const p of report) {
+      expect(p.evidence.filter((e) => e.message_id === "nak@x")).toHaveLength(1);
+    }
+  });
+
+  it("a placeholder protonmail.internalid in References does not change the verdict (real rnull thread)", async () => {
+    const records = (await threadFixture("rnull-spdx.mbox.gz")).map((m, i) => recordOf(i, m));
+    const ghost = records.find((r) => r.references.some((id) => id.endsWith("@protonmail.internalid")));
+    expect(ghost).toBeDefined();
+    const series = buildSeries(records, "20261209122150.62736-1-akkun11.open@gmail.com");
+    const target = patchStatusesOf(records, series, null).patches[0]!;
+    expect(target.state).toBe("applied");
+    expect(target.applied?.commit).toBe("4fdf834ac7d24d6f10d3622ab8fd4b1020fca2fa");
+  });
+});

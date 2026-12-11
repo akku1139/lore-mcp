@@ -33,7 +33,11 @@ export interface SubjectInfo {
 
 export function parseSubject(subject: string | null): SubjectInfo {
   const raw = subject ?? "";
-  const brackets = [...raw.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1] ?? "");
+  // A patch tag is a leading bracket group: "[PATCH v2 1/3] ...". A [PATCH ...] quoted inside the
+  // subject of a discussion ("History of const ... (was: [PATCH v1 02/19] ...)") is not a posting.
+  const afterReplyPrefix = raw.replace(/^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i, "");
+  const leading = /^\s*((?:\[[^\]]*\]\s*)+)/.exec(afterReplyPrefix)?.[1] ?? "";
+  const brackets = [...leading.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1] ?? "");
   const patchBracket = brackets.find((b) => /\bPATCH\b/i.test(b)) ?? null;
   const isReply = /^\s*((re|fwd?|aw)(\[\d+\])?:\s*)+/i.test(raw);
   const clean = raw

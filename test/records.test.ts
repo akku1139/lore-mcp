@@ -113,3 +113,13 @@ describe("real-world subject tag orders", () => {
     expect(parseSubject("[PATCH net-next v6.12 2/3] net: q")).toMatchObject({ version: 1, index: 2, total: 3 });
   });
 });
+
+describe("a quoted [PATCH] inside a discussion subject is not a posting", () => {
+  it("History of const ... (was: [PATCH v1 02/19] ...) is not a patch", () => {
+    expect(parseSubject("History of const in C++, C89, and POSIX.1-1988 (was: [PATCH v1 02/19] man/man2/access.2: HISTORY)"))
+      .toMatchObject({ isPatch: false, index: null });
+  });
+  it("leading tags still count, including several before the PATCH tag", () => {
+    expect(parseSubject("[RFC] [PATCH v2 3/4] x")).toMatchObject({ isPatch: true, index: 3, total: 4, version: 2 });
+  });
+});

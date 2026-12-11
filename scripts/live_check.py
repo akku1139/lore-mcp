@@ -319,6 +319,27 @@ if not r["error"]:
 else:
     check("15 RDMA chain Nak", False, f"error={r.get('kind')}")
 
+# 16: evidence is one per message, verdict and line (archive duplicates collapse)
+r = call("lore_get_patch_status", {"message_id": "20261202032044.1705331-2-ericcurtin17@gmail.com"})
+if not r["error"]:
+    dup = 0
+    for p in r["data"]["patches"]:
+        keys = [(e["message_id"], e["state"], e["line"]) for e in p["evidence"]]
+        dup += len(keys) - len(set(keys))
+    check("16 RDMA: no duplicate evidence per patch", dup == 0, f"duplicate_evidence_entries={dup}")
+else:
+    check("16 RDMA evidence", False, f"error={r.get('kind')}")
+
+# 17: 19-patch series has no false duplicate-posting warning
+r = call("lore_get_patch_series", {"message_id": "cover.1768822707.git.sethmcmail@pm.me"})
+if not r["error"]:
+    notes = r["data"]["notes"]
+    check("17 19-patch series: no false 'posted more than once' warning",
+          not any("posted more than once" in n for n in notes) and r["data"]["total"] == 19,
+          f"notes={notes}")
+else:
+    check("17 Seth series", False, f"error={r.get('kind')}")
+
 passed = sum(1 for _, ok in results if ok)
 log("")
 log(f"**{passed}/{len(results)} checks passed**")
