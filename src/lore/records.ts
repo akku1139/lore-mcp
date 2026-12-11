@@ -1,10 +1,16 @@
 import type { ParsedLoreMessage } from "./types";
 
 /** Strip angle brackets and whitespace from a Message-ID. */
+/**
+ * The Message-ID token in a header value. Headers can carry comments after the ID, e.g.
+ * "<id@host> (Someone's message of \"Mon, 9 Mar 2026 ...\")", so the token is taken, not the whole value.
+ */
 export function normalizeMid(value: string | null | undefined): string | null {
   if (!value) return null;
-  const trimmed = value.trim().replace(/^<|>$/g, "").trim();
-  return trimmed.length > 0 ? trimmed : null;
+  const token = /<([^<>\s]+@[^<>\s]+)>/.exec(value)?.[1]
+    ?? /([^\s<>()"',;]+@[^\s<>()"',;]+)/.exec(value)?.[1]
+    ?? value.trim().replace(/^<|>$/g, "").trim();
+  return token.length > 0 ? token : null;
 }
 
 export function referencesOf(value: string | null | undefined): string[] {
@@ -120,7 +126,12 @@ export interface VerdictHit {
   branch: string | null;
 }
 
-const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected)\b|\bunapplied\b/i;
+/**
+ * A status word under a negation: "no changes requested", "not withdrawn", "never applied".
+ * Removed before the verdict patterns run, so the status words inside cannot match.
+ */
+const NEGATED_PHRASE_RE = /\b(no|not|never|without|nor|don'?t need|doesn'?t need|unapplied|un)\s+(further\s+|more\s+|any\s+|longer\s+)?(changes?[ -]requested|changes\s+needed|applied|queued|rejected|nacked|withdrawn|superseded)\b/gi;
+const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected|withdrawn)\b|\bunapplied\b/i;
 
 /** Lines that are part of a diff or a code block, never prose. */
 export function isDiffLine(line: string): boolean {
@@ -134,7 +145,7 @@ function hitsOf(lines: string[]): VerdictHit[] {
   const messageCommit = commitIdOf(lines.join("\n"));
   for (const [position, line] of lines.entries()) {
     if (NEGATED_RE.test(line) || isDiffLine(line)) continue;
-    const trimmed = line.trim();
+    const trimmed = line.trim().replace(NEGATED_PHRASE_RE, " ");
     const found: Verdict[] = [];
     // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
     // "Applied to for-next", "queued for v6.3"), not anywhere in a sentence ("I have applied everything").

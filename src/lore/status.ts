@@ -26,11 +26,14 @@ function subjectKey(value: string): string {
   return value.toLowerCase().replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim();
 }
 
+/**
+ * Exact match after normalisation only. Two different titles can share a long prefix ("... selftests: net:
+ * run ..."), so a prefix match is not evidence; a mismatch makes the notice possibly_applied instead.
+ */
 function sameSubject(a: string, b: string): boolean {
   const x = subjectKey(a);
   const y = subjectKey(b);
-  if (x.length === 0 || y.length === 0) return false;
-  return x === y || x.startsWith(y.slice(0, 40)) || y.startsWith(x.slice(0, 40));
+  return x.length > 0 && x === y;
 }
 
 export interface StatusEvidence {
@@ -233,10 +236,12 @@ export function patchStatusesOf(
     })();
 
     // Superseded: a later version of the same patch (same index and total) exists in the thread.
+    // A newer version supersedes this patch only if it belongs to a series of the same size.
     const newer = records.find((r) =>
       r.subject_info.isPatch && r.subject_info.index === patch.index &&
       r.subject_info.index !== null &&
-      (r.subject_info.version ?? 0) > (patch.version ?? 0)
+      (r.subject_info.version ?? 0) > (patch.version ?? 0) &&
+      (patch.total === null || r.subject_info.total === null || r.subject_info.total === patch.total)
     );
     const supersededBy = newer?.message_id ?? null;
 

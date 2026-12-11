@@ -120,13 +120,45 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
     ?? sameVersion.map((r) => r.subject_info.total).find((t) => t !== null)
     ?? null;
 
+  const notes: string[] = [];
   const cover = sameVersion.find((r) => r.subject_info.index === 0) ?? null;
+
+  // A thread can hold two series of the same version. With a cover letter, a patch belongs to it only
+  // when it is linked to the cover: In-Reply-To or References reach the cover through other members.
+  // Postings that are not linked are left out and reported in notes.
+  const pool = (() => {
+    if (!cover || !cover.message_id) return sameVersion.filter((r) => r.subject_info.index !== 0);
+    const members = new Set<string>([cover.message_id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const r of sameVersion) {
+        if (r.subject_info.index === 0 || r.message_id === null || members.has(r.message_id)) continue;
+        const links = [r.in_reply_to, ...r.references].filter((l): l is string => l !== null);
+        if (links.some((l) => members.has(l))) {
+          members.add(r.message_id);
+          grew = true;
+        }
+      }
+    }
+    // No posting links to this cover (e.g. sent with --no-thread): linkage tells us nothing, so use them all.
+    if (members.size === 1) return sameVersion.filter((r) => r.subject_info.index !== 0);
+    const outside = sameVersion.filter((r) =>
+      r.subject_info.index !== 0 && (r.message_id === null || !members.has(r.message_id))
+    );
+    if (outside.length > 0) {
+      notes.push(
+        `${outside.length} posting(s) of v${version} are not linked to this cover letter and are not part of this series` +
+        ` (patch numbers ${outside.map((r) => r.subject_info.index ?? "?").join(", ")})`
+      );
+    }
+    return sameVersion.filter((r) => r.subject_info.index !== 0 && r.message_id !== null && members.has(r.message_id));
+  })();
   // One entry per patch number: the first posting in archive order. Later postings with the same
   // number (resends, typo fixes) are counted in notes rather than listed twice.
-  const notes: string[] = [];
   const firstByIndex = new Map<number | null, ThreadRecord>();
   const duplicates: number[] = [];
-  for (const r of sameVersion) {
+  for (const r of pool) {
     if (r.subject_info.index === 0) continue;
     const key = r.subject_info.index;
     if (firstByIndex.has(key)) {
