@@ -90,7 +90,8 @@ for _ in range(10):
         break
     d = r["data"]
     pages.append((d["offset"], d["returned_count"], d["has_more"]))
-    ids += [m["message_id"] for m in d["messages"]]
+    # Count by position: one Message-ID can appear twice in an archive (one mail delivered to two lists).
+    ids += [m["index"] for m in d["messages"]]
     cursor = d["next_cursor"]
     if not d["has_more"]:
         break
@@ -295,13 +296,14 @@ for _ in range(10):
         break
     d = r["data"]
     pages.append((d["offset"], d["returned_count"], d["total_count"]))
-    ids += [m["message_id"] for m in d["messages"]]
+    # Count by position: one Message-ID can appear twice in an archive (one mail delivered to two lists).
+    ids += [m["index"] for m in d["messages"]]
     cursor = d["next_cursor"]
     if not d["has_more"]:
         break
-check("14 large thread: 21 messages, paged without loss or duplicates",
-      len(ids) == 21 and len(set(ids)) == 21 and pages and pages[0][2] == 21,
-      f"pages={pages} unique={len(set(ids))}")
+check("14 large thread: 21 messages, paged without loss or duplicates (by position)",
+      ids == list(range(21)) and pages and pages[0][2] == 21,
+      f"pages={pages} positions={ids[:3]}...{ids[-2:]}")
 
 r = call("lore_get_patch_series", {"message_id": BIG})
 check("14 large thread: cover letter gives a complete 5-patch series",
