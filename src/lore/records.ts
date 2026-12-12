@@ -149,32 +149,46 @@ export const MAIL_FORMAT_RE = /\b(e-?mail|mailer|mail (client|program|setup|soft
 
 /** Lines that are part of a diff or a code block, never prose. */
 /**
- * Which lines sit inside a diff block: from a "diff --git" line to the next empty line. A "+" or "-" line
- * counts as diff only inside such a block, so a bulleted review remark before or after a diff is prose.
+ * Which lines sit inside a diff block. A block starts at "diff --git", at a hunk header "@@", or at a
+ * "--- " line followed by "+++ " (a unified diff without git headers). Inside a block every line is part of
+ * the diff: a context line is a single space (" "), so it does not end the block. A truly empty line ends it,
+ * and so does any line that is not a diff line (prose after the diff).
  */
 export function diffMask(lines: string[]): boolean[] {
   const mask: boolean[] = [];
   let inBlock = false;
-  for (const line of lines) {
-    if (/^diff --git /.test(line)) {
-      inBlock = true;
-      mask.push(true);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (!inBlock) {
+      const starts = /^diff --git /.test(line)
+        || /^@@ /.test(line)
+        || (/^--- /.test(line) && /^\+\+\+ /.test(lines[i + 1] ?? ""));
+      if (starts) {
+        inBlock = true;
+        mask.push(true);
+      } else {
+        mask.push(false);
+      }
       continue;
     }
-    if (inBlock && line.trim() === "") {
+    if (line === "") {
       inBlock = false;
       mask.push(false);
       continue;
     }
-    mask.push(inBlock);
+    if (/^( |\+|-|\\|@@ |diff |index |new file mode|deleted file mode|old mode|new mode|similarity index|rename (from|to) )/.test(line)) {
+      mask.push(true);
+      continue;
+    }
+    inBlock = false;
+    mask.push(false);
   }
   return mask;
 }
 
-/** A diff line: a hunk header or diff header anywhere, or a "+"/"-" line inside a diff block. */
+/** A line of a diff block, or a hunk header anywhere. */
 export function isDiffLine(line: string, inBlock: boolean): boolean {
-  if (/^\s*@@/.test(line) || /^\s*diff --git /.test(line)) return true;
-  return inBlock && /^\s*[+-]/.test(line);
+  return inBlock || /^@@ /.test(line) || /^diff --git /.test(line);
 }
 
 function hitsOf(lines: string[]): VerdictHit[] {

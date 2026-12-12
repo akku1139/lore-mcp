@@ -42,7 +42,7 @@ export function seriesOfReply(records: ThreadRecord[], target: ThreadRecord | nu
   if (!target) return buildSeries([], null);
   const links = new Set<string>([...target.references, ...(target.in_reply_to ? [target.in_reply_to] : [])]);
   const anchors = records.filter((r) => r.subject_info.isPatch && r.message_id !== null && links.has(r.message_id));
-  const built = anchors.map((a) => buildSeries(records, a.message_id!)).filter((s) => s.is_series);
+  const built = anchors.map((a) => seriesResult(records, a.message_id!)).filter((s) => s.is_series);
   const keys = new Set(built.map((s) => `${s.cover_letter?.message_id ?? "-"}|${s.patches.map((p) => p.message_id).join(",")}`));
   return keys.size === 1 ? built[0]! : buildSeries([], null);
 }
@@ -83,7 +83,7 @@ export function patchStatusResult(allRecords: ThreadRecord[], messageId: string)
   }
   // A series keeps one posting per patch number (the first). Asking about a later posting (a resend) reports the
   // series' posting for that number, and says so, instead of returning nothing.
-  const series = buildSeries(records, messageId);
+  const series = seriesResult(records, messageId);
   const report = patchStatusesOf(records, series);
   const direct = report.patches.find((s) => s.message_id === messageId) ?? null;
   const posting = direct ?? findPostingFor(report.patches, target) ?? null;
@@ -108,7 +108,7 @@ export function patchStatusResult(allRecords: ThreadRecord[], messageId: string)
 export function summaryResult(allRecords: ThreadRecord[], messageId: string): ThreadSummary {
   const records = uniqueRecords(allRecords);
   const target = findTarget(records, messageId);
-  const series = target && target.subject_info.isPatch ? buildSeries(records, messageId) : seriesOfReply(records, target);
+  const series = target && target.subject_info.isPatch ? seriesResult(records, messageId) : seriesOfReply(records, target);
   const statuses = series.is_series ? patchStatusesOf(records, series).patches : [];
   return summarizeThread(records, series, messageId, statuses);
 }
