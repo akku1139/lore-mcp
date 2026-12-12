@@ -209,7 +209,8 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
 
     // Applied notices with a "[NN/TT] subject" list: match each line to this patch by number and subject.
     const listed: boolean | null = (() => {
-      const notices = records.filter((r) => r.applied_list.length > 0);
+      // A forwarded notice relays someone else's list; it is not the maintainer's notice.
+      const notices = records.filter((r) => r.applied_list.length > 0 && !r.subject_info.isForward);
       if (notices.length === 0) return null;
       let found = false;
       for (const notice of notices) {
@@ -219,8 +220,10 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
           const position = patch.index ?? (series.patches.length === 1 ? 1 : null);
           if (position === null || entry.index !== position) continue;
           if (entry.total !== null && series.total !== null && entry.total !== series.total) continue;
-          found = true;
           const matches = sameSubject(entry.subject, patchRecord.subject_info.clean);
+          // "Listed" means the notice names this patch in full: number and title. A number-only match is a
+          // different patch that happens to share the number, and stays possibly_applied.
+          if (matches) found = true;
           evidence.push({
             state: matches ? "applied" : "possibly_applied",
             attribution: "applied_list",
@@ -260,11 +263,16 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
     if (reviews.length > 0) states.add("under_review");
     if (states.size === 0) states.add("posted");
 
-    const appliedEvidence = evidence.find((e) => e.state === "applied") ?? evidence.find((e) => e.state === "possibly_applied") ?? null;
+    // Prefer an applied record that carries its commit (the notice's own line) over a bare verdict.
+    const appliedEvidence = evidence.find((e) => e.state === "applied" && e.commit)
+      ?? evidence.find((e) => e.state === "applied")
+      ?? evidence.find((e) => e.state === "possibly_applied")
+      ?? null;
     const applied = appliedEvidence
       ? {
-          commit: appliedEvidence.commit ?? evidence.find((e) => e.commit)?.commit ?? null,
-          branch: appliedEvidence.branch ?? evidence.find((e) => e.branch)?.branch ?? null,
+          // Commit and branch come from the same evidence as the applied state, never from another message.
+          commit: appliedEvidence.commit,
+          branch: appliedEvidence.branch,
           source_message_id: appliedEvidence.message_id
         }
       : null;

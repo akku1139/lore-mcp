@@ -143,22 +143,29 @@ const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected|withdr
  * HTML mail, mailer or client setup, git send-email usage. "Please fix your email quoting" is one of these.
  */
 /** Words that name the code or the patch. A line with one of these is about the content, even if it also says "email". */
-export const CONTENT_RE = /\b(v\d+|lock\w*|bug|code|patch|driver|leak|race|null|typo|comment|commit|function|check|return|error|crash|warning)\b/i;
+export const CONTENT_RE = /\b(v\d+|lock\w*|bug|driver|leak|race|null|typo|crash|locking|regression)\b/i;
 
 export const MAIL_FORMAT_RE = /\b(e-?mail|mailer|mail (client|program|setup|software|tool)|quot(e|ing)|top-?post(ing)?|html (email|mail)|send-?email|mua|line[- ]wrap\w*|mime|plain text)\b/i;
 
 /** Lines that are part of a diff or a code block, never prose. */
-export function isDiffLine(line: string): boolean {
-  return /^\s*[+-]/.test(line) || /^\s*@@/.test(line) || /^\s*diff --git /.test(line);
+export function isDiffLine(line: string, inDiff: boolean): boolean {
+  if (/^\s*@@/.test(line) || /^\s*diff --git /.test(line)) return true;
+  return inDiff && /^\s*[+-]/.test(line);
+}
+
+/** A message carries a patch or diff only if it has diff markers; a "- item" bullet in prose is not one. */
+export function hasDiffOf(lines: string[]): boolean {
+  return lines.some((l) => /^(diff --git |@@ |\+\+\+ |--- a\/|--- \/dev\/null)/.test(l));
 }
 
 function hitsOf(lines: string[]): VerdictHit[] {
+  const inDiff = hasDiffOf(lines);
   const hits: VerdictHit[] = [];
   // A "commit: <sha>" line anywhere in the message is the message's commit, even when it is
   // several lines below "Applied, thanks!" (b4 puts it under the patch subject).
   const messageCommit = commitIdOf(lines.join("\n"));
   for (const [position, line] of lines.entries()) {
-    if (NEGATED_RE.test(line) || isDiffLine(line)) continue;
+    if (NEGATED_RE.test(line) || isDiffLine(line, inDiff)) continue;
     const trimmed = line.trim().replace(NEGATED_PHRASE_RE, " ");
     const found: Verdict[] = [];
     // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
@@ -326,6 +333,6 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
       : hitsOf(lines),
     applied_list: appliedNoticeOf(lines),
     mentioned_patch_numbers: mentionedPatchNumbers(lines),
-    questions: lines.filter((l) => !isDiffLine(l) && /\?\s*$/.test(l.trim())).map((l) => l.trim().slice(0, 200))
+    questions: lines.filter((l) => !isDiffLine(l, hasDiffOf(lines)) && /\?\s*$/.test(l.trim())).map((l) => l.trim().slice(0, 200))
   };
 }

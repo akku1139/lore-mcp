@@ -197,11 +197,13 @@ export function createServer(): McpServer {
     "lore_get_patch_status",
     {
       description:
-        "Estimate the state of each patch in a series from thread evidence: posted, under_review, changes_requested, queued, applied, " +
-        "possibly_applied, rejected, withdrawn, superseded or unknown. Each state lists the messages it came from and how they were " +
-        "attributed (direct_reply, subject_match). Replies that name several patches are series-wide: they are listed once each in " +
-        "series_evidence and summarised in series_states (applied becomes possibly_applied), and they never change an individual patch's state. " +
-        "Read the evidence, not just the state.",
+        "Estimate each patch's state from thread evidence: posted, under_review, changes_requested, queued, applied, possibly_applied, " +
+        "rejected, withdrawn, superseded or unknown. Every state lists its evidence with the Message-ID, the sender, and an attribution: " +
+        "direct_reply (a reply to this patch), subject_match (a reply with the same title), applied_list (a [NN/TT] line of an applied notice, " +
+        "matched by number and full title). Series-wide replies (a NAK to the cover letter) reject every patch; they appear once in " +
+        "series_evidence and are summarised in series_states. A forwarded message is never evidence. target is the requested patch, or the " +
+        "series posting with the same number when the requested message is a later resend (requested_is_later_posting is then true). " +
+        "listed_in_applied_notice is true only when a notice names this patch with its full title. Read the evidence, not just the state.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID of a patch or the cover letter, or a lore URL")
       })
@@ -220,9 +222,14 @@ export function createServer(): McpServer {
     "lore_get_thread_summary",
     {
       description:
-        "Summarise a thread without its full text: first and last posts, participants, timeline with a kind for each message " +
-        "(cover, patch, review, decision, question, reply), decisions (applied / rejected / changes requested, with Message-IDs), " +
-        "and open questions (questions with no later reply from someone else). Lists are capped; *_truncated says when.",
+        "Summarise a thread without its full text. message_count counts distinct messages (one mail archived by two lists counts once). " +
+        "first_post / last_message are the earliest and latest by Date header; archive_first / archive_last are lore's archive order. " +
+        "timeline gives each message a kind: cover, patch, review, decision (a reply stating applied / queued / rejected / changes requested), " +
+        "question (a reply asking something), reply (any other reply), pull_request and announcement (top-level postings of that kind), " +
+        "forward (a forwarded message, classified by what it relays), other (any other top-level message). Forwarded messages never " +
+        "contribute decisions or questions. decisions lists the decisions with Message-IDs. open_questions gives each question a state: " +
+        "open (its patch is not applied), possibly_answered (its patch is applied; evidence_message_id names the notice), or unknown " +
+        "(no patch can be matched). Lists are capped; *_truncated says when.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID of any message in the thread, or a lore URL")
       })

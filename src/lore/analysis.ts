@@ -9,6 +9,20 @@ import { summarizeThread, type ThreadSummary } from "./summary";
  * what the MCP tool returns. The series is built once and passed on as the single source of identity.
  */
 
+/**
+ * One record per Message-ID, keeping the first archive position. The same mail is often archived once per
+ * list it went to; that is one message for series, status and summary, while paging still uses positions.
+ */
+export function uniqueRecords(records: ThreadRecord[]): ThreadRecord[] {
+  const seen = new Set<string>();
+  return records.filter((r) => {
+    if (r.message_id === null) return true;
+    if (seen.has(r.message_id)) return false;
+    seen.add(r.message_id);
+    return true;
+  });
+}
+
 export function findTarget(records: ThreadRecord[], messageId: string): ThreadRecord | null {
   return records.find((r) => r.message_id === messageId) ?? null;
 }
@@ -28,6 +42,10 @@ export function seriesOfReply(records: ThreadRecord[], target: ThreadRecord | nu
 
 export interface PatchStatusResult {
   message_id: string;
+  /** True when the requested message is a later posting (resend) of a patch; the status is the series' posting. */
+  requested_is_later_posting: boolean;
+  /** The patch the status is about: the requested message, or the series posting with the same number. */
+  status_message_id: string | null;
   series: { version: number | null; total: number | null; is_series: boolean; cover_message_id: string | null; notes: string[] };
   target: PatchStatus | null;
   patches: PatchStatus[];
@@ -35,15 +53,22 @@ export interface PatchStatusResult {
   series_evidence: StatusEvidence[];
 }
 
-export function patchStatusResult(records: ThreadRecord[], messageId: string): PatchStatusResult {
+export function patchStatusResult(allRecords: ThreadRecord[], messageId: string): PatchStatusResult {
+  const records = uniqueRecords(allRecords);
   const target = findTarget(records, messageId);
   if (!target || !target.subject_info.isPatch) {
     throw new LoreError("the message is not a [PATCH] message in its thread", { kind: "invalid_input" });
   }
+  // A series keeps one posting per patch number (the first). Asking about a later posting (a resend) reports the
+  // series' posting for that number, and says so, instead of returning nothing.
   const series = buildSeries(records, messageId);
   const report = patchStatusesOf(records, series);
+  const direct = report.patches.find((s) => s.message_id === messageId) ?? null;
+  const posting = direct ?? report.patches.find((s) => s.index !== null && s.index === target.subject_info.index) ?? null;
   return {
     message_id: messageId,
+    requested_is_later_posting: direct === null && posting !== null,
+    status_message_id: posting?.message_id ?? null,
     series: {
       version: series.version,
       total: series.total,
@@ -51,14 +76,15 @@ export function patchStatusResult(records: ThreadRecord[], messageId: string): P
       cover_message_id: series.cover_letter?.message_id ?? null,
       notes: series.notes
     },
-    target: report.patches.find((s) => s.message_id === messageId) ?? null,
+    target: posting,
     patches: report.patches,
     series_states: report.series_states,
     series_evidence: report.series_evidence
   };
 }
 
-export function summaryResult(records: ThreadRecord[], messageId: string): ThreadSummary {
+export function summaryResult(allRecords: ThreadRecord[], messageId: string): ThreadSummary {
+  const records = uniqueRecords(allRecords);
   const target = findTarget(records, messageId);
   const series = target && target.subject_info.isPatch ? buildSeries(records, messageId) : seriesOfReply(records, target);
   const statuses = series.is_series ? patchStatusesOf(records, series).patches : [];

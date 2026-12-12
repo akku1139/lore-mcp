@@ -96,7 +96,8 @@ export function decodeCursor(cursor: string): CursorPayload {
     throw new LoreError("cursor is not valid; start again without cursor", { kind: "invalid_cursor" });
   }
   const c = parsed as Partial<CursorPayload>;
-  if (c.v !== 1 || typeof c.o !== "number" || typeof c.m !== "string" || typeof c.t !== "number" || c.o < 0) {
+  const isIndex = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (c.v !== 1 || !isIndex(c.o) || typeof c.m !== "string" || !isIndex(c.t)) {
     throw new LoreError("cursor is not valid; start again without cursor", { kind: "invalid_cursor" });
   }
   return { v: 1, o: c.o, m: c.m, t: c.t };

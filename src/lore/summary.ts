@@ -85,7 +85,7 @@ function kindOf(r: ThreadRecord): TimelineKind {
   if (r.subject_info.isPatch) return "patch";
   // A forward relays someone else's message. Its verdicts and questions are quoted, not the forwarder's, so it
   // is classified by what it relays and never as a decision or a reply.
-  if (r.subject_info.isForward && r.in_reply_to === null) {
+  if (r.subject_info.isForward) {
     const subject = r.subject ?? "";
     if (/\[ANNOUNCE\]|\bannounc|\brelease notice\b|\breleased?\b/i.test(subject)) return "announcement";
     if (/\b(pull[ -]request|git pull)\b/i.test(subject)) return "pull_request";

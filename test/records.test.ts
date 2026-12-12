@@ -39,7 +39,7 @@ describe("message facts", () => {
   });
 
   it("ignores quoted text and diff lines for verdicts and questions", () => {
-    const r = recordOf(0, base("> Applied, thanks!\n+ *    rejected.\n+queued\nWhat about this?"));
+    const r = recordOf(0, base("> Applied, thanks!\ndiff --git a/x b/x\n+ *    rejected.\n+queued\nWhat about this?"));
     expect(r.verdicts).toEqual([]);
     expect(r.questions).toEqual(["What about this?"]);
   });
