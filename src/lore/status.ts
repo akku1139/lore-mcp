@@ -209,8 +209,18 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
 
     // Applied notices with a "[NN/TT] subject" list: match each line to this patch by number and subject.
     const listed: boolean | null = (() => {
-      // A forwarded notice relays someone else's list; it is not the maintainer's notice.
-      const notices = records.filter((r) => r.applied_list.length > 0 && !r.subject_info.isForward);
+      // A forwarded notice relays someone else's list; it is not the maintainer's notice. A notice counts for
+      // this series only when it is linked to the series' cover letter or one of its patches, so a notice for
+      // another series of the same version (same numbers, same titles) cannot mark these patches applied.
+      const members = new Set<string>([
+        ...series.patches.map((p) => p.message_id).filter((m): m is string => m !== null),
+        ...(coverMid ? [coverMid] : [])
+      ]);
+      const linkedToSeries = (r: ThreadRecord): boolean =>
+        members.size === 0 || [r.in_reply_to, ...r.references].some((l) => l !== null && members.has(l));
+      const notices = records.filter((r) =>
+        r.applied_list.length > 0 && !r.subject_info.isForward && linkedToSeries(r)
+      );
       if (notices.length === 0) return null;
       let found = false;
       for (const notice of notices) {

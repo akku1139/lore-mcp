@@ -1,4 +1,5 @@
 import { LoreError } from "./types";
+import { parseSubject } from "./records";
 import type { ThreadRecord } from "./records";
 import { buildSeries, type SeriesResult } from "./series";
 import { patchStatusesOf, type PatchStatus, type StatusEvidence } from "./status";
@@ -23,6 +24,12 @@ export function uniqueRecords(records: ThreadRecord[]): ThreadRecord[] {
   });
 }
 
+/** The series of a message, from distinct messages. Every tool that reports a series goes through here. */
+export function seriesResult(allRecords: ThreadRecord[], messageId: string | null): SeriesResult {
+  const records = uniqueRecords(allRecords);
+  return buildSeries(records, messageId);
+}
+
 export function findTarget(records: ThreadRecord[], messageId: string): ThreadRecord | null {
   return records.find((r) => r.message_id === messageId) ?? null;
 }
@@ -38,6 +45,21 @@ export function seriesOfReply(records: ThreadRecord[], target: ThreadRecord | nu
   const built = anchors.map((a) => buildSeries(records, a.message_id!)).filter((s) => s.is_series);
   const keys = new Set(built.map((s) => `${s.cover_letter?.message_id ?? "-"}|${s.patches.map((p) => p.message_id).join(",")}`));
   return keys.size === 1 ? built[0]! : buildSeries([], null);
+}
+
+/**
+ * The series posting a resend corresponds to. Numbered patches match by number; unnumbered ones (a single
+ * "[PATCH] title") match by version and title, since they have no number.
+ */
+export function findPostingFor(patches: PatchStatus[], target: ThreadRecord): PatchStatus | null {
+  const index = target.subject_info.index;
+  if (index !== null) return patches.find((s) => s.index === index) ?? null;
+  const clean = target.subject_info.clean.toLowerCase();
+  const version = target.subject_info.version;
+  return patches.find((s) =>
+    s.index === null && s.version === version && s.subject !== null &&
+    parseSubject(s.subject).clean.toLowerCase() === clean
+  ) ?? null;
 }
 
 export interface PatchStatusResult {
@@ -64,7 +86,7 @@ export function patchStatusResult(allRecords: ThreadRecord[], messageId: string)
   const series = buildSeries(records, messageId);
   const report = patchStatusesOf(records, series);
   const direct = report.patches.find((s) => s.message_id === messageId) ?? null;
-  const posting = direct ?? report.patches.find((s) => s.index !== null && s.index === target.subject_info.index) ?? null;
+  const posting = direct ?? findPostingFor(report.patches, target) ?? null;
   return {
     message_id: messageId,
     requested_is_later_posting: direct === null && posting !== null,

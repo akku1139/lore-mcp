@@ -41,7 +41,7 @@ describe("Applied notice subject matching", () => {
     const p = msg("p2@x", "[PATCH 1/1] net: selftests: run reuseport in an isolated netns for the first time", "body", null, null);
     // An applied notice that is neither a reply to the patch nor a same-titled reply: only its [1/1] line
     // can attribute the patch, and the title differs, so it must not count as applied.
-    const n = msg("n@x", "Applied to clk-next", "Applied, thanks!\n\n[1/1] net: selftests: run reuseport in an isolated netns\ncommit: " + "a".repeat(40));
+    const n = msg("n@x", "Applied to clk-next", "Applied, thanks!\n\n[1/1] net: selftests: run reuseport in an isolated netns\ncommit: " + "a".repeat(40), null, "<p2@x>");
     const records = [p, n].map((m, i) => recordOf(i, m));
     const report = patchStatusesOf(records, buildSeries(records, "p2@x")).patches[0]!;
     expect(report.state).toBe("possibly_applied");

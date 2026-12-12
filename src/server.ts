@@ -5,8 +5,7 @@ import { parseLoreMessage } from "./lore/email";
 import { groupBySubject } from "./lore/group";
 import { validateListName } from "./lore/message-id";
 import type { ThreadRecord } from "./lore/records";
-import { buildSeries } from "./lore/series";
-import { patchStatusResult, summaryResult } from "./lore/analysis";
+import { patchStatusResult, seriesResult, summaryResult } from "./lore/analysis";
 import { patchStatusesOf } from "./lore/status";
 import { summarizeThread } from "./lore/summary";
 import { THREAD_DEFAULTS } from "./lore/thread";
@@ -186,7 +185,7 @@ export function createServer(): McpServer {
         if (target && !target.subject_info.isPatch) {
           throw new LoreError("the message is not a [PATCH] message; pass a patch or its cover letter", { kind: "invalid_input" });
         }
-        return toolJson(buildSeries(records, target ? messageId : null));
+        return toolJson(seriesResult(records, target ? messageId : null));
       } catch (error) {
         return toolError(error);
       }
@@ -199,9 +198,9 @@ export function createServer(): McpServer {
       description:
         "Estimate each patch's state from thread evidence: posted, under_review, changes_requested, queued, applied, possibly_applied, " +
         "rejected, withdrawn, superseded or unknown. Every state lists its evidence with the Message-ID, the sender, and an attribution: " +
-        "direct_reply (a reply to this patch), subject_match (a reply with the same title), applied_list (a [NN/TT] line of an applied notice, " +
-        "matched by number and full title). Series-wide replies (a NAK to the cover letter) reject every patch; they appear once in " +
-        "series_evidence and are summarised in series_states. A forwarded message is never evidence. target is the requested patch, or the " +
+        "direct_reply (a reply to this patch), subject_match (a reply with the same title), applied_list (a [NN/TT] line of an applied notice " +
+        "linked to this series, matched by number and full title), series_reply (a series-wide reply, such as a NAK to the cover letter, " +
+        "which rejects every patch). Series-wide replies appear once in series_evidence and are summarised in series_states. A forwarded message is never evidence. target is the requested patch, or the " +
         "series posting with the same number when the requested message is a later resend (requested_is_later_posting is then true). " +
         "listed_in_applied_notice is true only when a notice names this patch with its full title. Read the evidence, not just the state.",
       inputSchema: z.object({

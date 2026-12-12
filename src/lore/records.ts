@@ -148,24 +148,43 @@ export const CONTENT_RE = /\b(v\d+|lock\w*|bug|driver|leak|race|null|typo|crash|
 export const MAIL_FORMAT_RE = /\b(e-?mail|mailer|mail (client|program|setup|software|tool)|quot(e|ing)|top-?post(ing)?|html (email|mail)|send-?email|mua|line[- ]wrap\w*|mime|plain text)\b/i;
 
 /** Lines that are part of a diff or a code block, never prose. */
-export function isDiffLine(line: string, inDiff: boolean): boolean {
-  if (/^\s*@@/.test(line) || /^\s*diff --git /.test(line)) return true;
-  return inDiff && /^\s*[+-]/.test(line);
+/**
+ * Which lines sit inside a diff block: from a "diff --git" line to the next empty line. A "+" or "-" line
+ * counts as diff only inside such a block, so a bulleted review remark before or after a diff is prose.
+ */
+export function diffMask(lines: string[]): boolean[] {
+  const mask: boolean[] = [];
+  let inBlock = false;
+  for (const line of lines) {
+    if (/^diff --git /.test(line)) {
+      inBlock = true;
+      mask.push(true);
+      continue;
+    }
+    if (inBlock && line.trim() === "") {
+      inBlock = false;
+      mask.push(false);
+      continue;
+    }
+    mask.push(inBlock);
+  }
+  return mask;
 }
 
-/** A message carries a patch or diff only if it has diff markers; a "- item" bullet in prose is not one. */
-export function hasDiffOf(lines: string[]): boolean {
-  return lines.some((l) => /^(diff --git |@@ |\+\+\+ |--- a\/|--- \/dev\/null)/.test(l));
+/** A diff line: a hunk header or diff header anywhere, or a "+"/"-" line inside a diff block. */
+export function isDiffLine(line: string, inBlock: boolean): boolean {
+  if (/^\s*@@/.test(line) || /^\s*diff --git /.test(line)) return true;
+  return inBlock && /^\s*[+-]/.test(line);
 }
 
 function hitsOf(lines: string[]): VerdictHit[] {
-  const inDiff = hasDiffOf(lines);
+  const mask = diffMask(lines);
   const hits: VerdictHit[] = [];
   // A "commit: <sha>" line anywhere in the message is the message's commit, even when it is
   // several lines below "Applied, thanks!" (b4 puts it under the patch subject).
   const messageCommit = commitIdOf(lines.join("\n"));
   for (const [position, line] of lines.entries()) {
-    if (NEGATED_RE.test(line) || isDiffLine(line, inDiff)) continue;
+    if (NEGATED_RE.test(line) || isDiffLine(line, mask[position] ?? false)) continue;
     const trimmed = line.trim().replace(NEGATED_PHRASE_RE, " ");
     const found: Verdict[] = [];
     // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
@@ -311,6 +330,7 @@ function addressList(values: unknown[]): string[] {
 export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecord {
   const from = addressParts(message.from);
   const lines = message.body_undecodable ? [] : ownLines(message.body);
+  const mask = diffMask(lines);
   return {
     index,
     message_id: normalizeMid(message.message_id),
@@ -333,6 +353,9 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
       : hitsOf(lines),
     applied_list: appliedNoticeOf(lines),
     mentioned_patch_numbers: mentionedPatchNumbers(lines),
-    questions: lines.filter((l) => !isDiffLine(l, hasDiffOf(lines)) && /\?\s*$/.test(l.trim())).map((l) => l.trim().slice(0, 200))
+    questions: lines
+      .map((l, i) => ({ l, i }))
+      .filter(({ l, i }) => !isDiffLine(l, mask[i] ?? false) && /\?\s*$/.test(l.trim()))
+      .map(({ l }) => l.trim().slice(0, 200))
   };
 }

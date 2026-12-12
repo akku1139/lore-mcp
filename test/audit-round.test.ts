@@ -68,7 +68,8 @@ describe("a requested resend", () => {
 
 describe("listed_in_applied_notice needs the full title", () => {
   it("a notice that matches only the number leaves the patch listed=false, possibly_applied", () => {
-    const notice = msg("n@x", "Applied to clk-next", "Applied, thanks!\n\n[1/2] usb: gadget: a different title\ncommit: " + "b".repeat(40));
+    // Linked to the series through References (not a direct reply), so it is a notice for this series.
+    const notice = msg("n@x", "Applied to clk-next", "Applied, thanks!\n\n[1/2] usb: gadget: a different title\ncommit: " + "b".repeat(40), null, "<p1@x>");
     const records = toRecords([patch, patch2, notice]);
     const target = patchStatusResult(records, "p1@x").target!;
     expect(target.listed_in_applied_notice).toBe(false);
