@@ -9,7 +9,8 @@
  * - file headers and extended headers: index, modes, similarity/dissimilarity, rename/copy
  * - unified hunks "@@ -a[,b] +c[,d] @@", bounded by the line counts the header declares
  * - combined hunks "@@@ -a[,b] -c[,d] +e[,f] @@@", whose lines carry one column per parent
- * - binary patches: "GIT binary patch" + "literal N" / "delta N" + N payload lines
+ * - binary patches: "GIT binary patch" + two blocks of "literal N" / "delta N" + base85 lines,
+ *   each block ended by an empty line (N is a size, never a line count)
  */
 
 /**
@@ -29,8 +30,14 @@ const COMBINED_HUNK_SHAPE = /^(@{3,}) (.+?) \1(?: |$)/;
  */
 const BINARY_BLOCK_HEADER = /^(?:literal|delta) \d+$/;
 
-/** A-Z is 1..26 bytes on the line, a-z is 27..52. */
+/** emit_binary_diff() writes the forward body and the reverse body. */
+const BINARY_BLOCKS_PER_PATCH = 2;
+
+/** The leading character says how many bytes the line carries: A-Z is 1..26, a-z is 27..52. */
 const BASE85_HEAD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** Git's en85 alphabet (base85.c): no quote, comma, dot, slash, colon or brackets. */
+const BASE85_BODY = /^[0-9A-Za-z!#$%&()*+\-;<=>?@^_`{|}~]+$/;
 
 /**
  * One line of a binary patch payload: the leading character says how many bytes it carries, and the
@@ -38,10 +45,13 @@ const BASE85_HEAD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
  * if the empty line that terminates a block is ever lost on the way.
  */
 function isBase85PayloadLine(line: string): boolean {
-  const head = BASE85_HEAD.indexOf(line[0] ?? "");
+  if (line.length < 2) return false;
+  const head = BASE85_HEAD.indexOf(line[0]!);
   if (head < 0) return false;
   const bytes = head + 1;
-  return line.length === 1 + Math.ceil(bytes / 4) * 5;
+  // encode_85() writes ceil(bytes/4)*5 characters after the head.
+  if (line.length !== 1 + Math.ceil(bytes / 4) * 5) return false;
+  return BASE85_BODY.test(line.slice(1));
 }
 
 export function isHunkHeader(line: string): boolean {
@@ -203,8 +213,8 @@ type BinaryState = "payload" | "between" | null;
  * Which lines sit inside a diff block.
  *
  * A block starts at isDiffStart(). Inside a block the sub-format decides how far it reaches: a
- * unified hunk by its declared line counts, a combined hunk by its per-parent prefix, a binary
- * payload by its declared line count. Between those, only header lines continue the block. A truly
+ * unified hunk by its declared line counts, a combined hunk by its per-parent counts, a binary
+ * payload by its terminating empty line. Between those, only header lines continue the block. A truly
  * empty line outside a hunk ends it, so prose written under a patch stays prose.
  */
 export function diffMask(lines: string[]): boolean[] {
@@ -215,6 +225,8 @@ export function diffMask(lines: string[]): boolean[] {
   let binary: BinaryState = null;
   let sawHunk = false;
   let sawBinary = false;
+  /** Git emits exactly two bodies per "GIT binary patch" (forward and reverse). */
+  let binaryBlocks = 0;
 
   const endBlock = (): void => {
     inBlock = false;
@@ -230,6 +242,7 @@ export function diffMask(lines: string[]): boolean[] {
       if (inBlock) {
         sawHunk = false;
         sawBinary = false;
+        binaryBlocks = 0;
         hunk = null;
         combined = null;
         binary = null;
@@ -249,7 +262,15 @@ export function diffMask(lines: string[]): boolean[] {
     if (binary !== null) {
       if (binary === "payload") {
         if (line === "") {
-          binary = "between"; // the empty line ends this block; a reverse block may follow
+          // The empty line ends this block. A "GIT binary patch" has two of them; after the second,
+          // binary mode is over for good, so a "delta 23" line in the reply underneath stays prose.
+          binaryBlocks += 1;
+          if (binaryBlocks >= BINARY_BLOCKS_PER_PATCH) {
+            binary = null;
+            sawBinary = false;
+          } else {
+            binary = "between";
+          }
           mask.push(true);
           continue;
         }
@@ -332,6 +353,7 @@ export function diffMask(lines: string[]): boolean[] {
     }
     if (line.startsWith("GIT binary patch")) {
       sawBinary = true;
+      binaryBlocks = 0;
       binary = "between";
       mask.push(true);
       continue;

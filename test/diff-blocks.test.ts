@@ -228,6 +228,33 @@ describe("binary patches, from real git output", () => {
     expect(stripped.removed).toBeGreaterThanOrEqual(9);
   });
 
+  it("ends binary mode after the two blocks, so a look-alike line in the reply stays prose", () => {
+    // git emits exactly two bodies per "GIT binary patch"; a line such as "delta 23" written by a
+    // reviewer afterwards must not reopen a payload.
+    // The quoted line follows the second block's empty line directly, with no prose in between.
+    const body = `${delta}delta 23\nThat was the binary part.\n`;
+    const lines = body.split("\n");
+    const quoted = lines.lastIndexOf("delta 23");
+    expect(diffMask(lines)[quoted], "a quoted \"delta 23\" is prose, not a payload header").toBe(false);
+    expect(diffMask(lines).at(-2)).toBe(false);
+  });
+
+  it("restarts the two blocks for a second binary file", () => {
+    const lines = `${delta}${emptied}`.split("\n");
+    const mask = diffMask(lines);
+    expect(lines.filter((l) => l.startsWith("GIT binary patch"))).toHaveLength(2);
+    for (let i = 0; i < lines.length - 1; i += 1) expect(mask[i], `line ${i}: ${lines[i]}`).toBe(true);
+  });
+
+  it("rejects a payload line whose characters are not in git's base85 alphabet", () => {
+    // Same length as a real 8-byte line ("H" + 10 characters), but with a quote, which encode_85()
+    // cannot produce.
+    const lines = ["diff --git a/x b/x", "GIT binary patch", "literal 8", 'HcmZQzU|"9x', "Prose"];
+    expect(diffMask(lines)).toEqual([true, true, true, false, false]);
+    const valid = ["diff --git a/x b/x", "GIT binary patch", "literal 8", "HcmZQzU|?9x", "Prose"];
+    expect(diffMask(valid)).toEqual([true, true, true, true, false]);
+  });
+
   it("stops at prose even if a block's empty line was lost", () => {
     // A real payload line (41 chars: the head character says how many bytes it carries), then prose
     // that is not base85-shaped, so the block ends there instead of eating the reply.
