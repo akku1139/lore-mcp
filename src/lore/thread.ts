@@ -31,7 +31,10 @@ export interface ThreadMessageView {
   in_reply_to: string | null;
   references: string | null;
   date: string | null;
+  /** The From header as archived: for a relayed mail this is the relay. */
   from: unknown;
+  /** The author a relay moved out of From ("X-Original-From"), when present. */
+  original_from: unknown;
   sender: string | null;
   to: unknown[];
   cc: unknown[];
@@ -170,6 +173,7 @@ function viewOf(index: number, message: ParsedLoreMessage): ThreadMessageView {
     references: message.references,
     date: message.date,
     from: message.from,
+    original_from: message.original_from ?? null,
     sender: message.sender,
     to: message.to,
     cc: message.cc,

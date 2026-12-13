@@ -9,6 +9,18 @@ interface AddressLike {
   group?: AddressLike[];
 }
 
+/**
+ * Parse an address header value ("Name <addr>", "addr", or a quoted name). Used for the headers
+ * relays add, which are machine-written and simple.
+ */
+function addressFromHeader(value: string | null): { name: string; address: string } | null {
+  if (!value) return null;
+  const angled = /^\s*"?([^"<]*?)"?\s*<([^<>]+)>\s*$/.exec(value);
+  if (angled) return { name: angled[1]!.trim(), address: angled[2]!.trim() };
+  const bare = value.trim().replace(/^<|>$/g, "");
+  return bare ? { name: "", address: bare } : null;
+}
+
 function addressValue(value: unknown): unknown {
   if (!value || typeof value !== "object") return value ?? null;
   const address = value as AddressLike;
@@ -197,6 +209,9 @@ export async function parseLoreMessage(rawBytes: Uint8Array, options: ParseOptio
     message_id: email.messageId || options.fallbackMessageId || null,
     subject: email.subject ?? null,
     from: addressValue(email.from),
+    // When a relay reposted the mail (B4 Relay, some list software), From is the relay and the real
+    // author is here. b4 itself reads this header for the same reason.
+    original_from: addressFromHeader(headerValue(headers, "x-original-from")),
     sender: headerValue(headers, "sender"),
     to: (email.to ?? []).map(addressValue),
     cc: (email.cc ?? []).map(addressValue),

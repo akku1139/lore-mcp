@@ -149,3 +149,54 @@ describe("an automatic review is a review", () => {
     expect(summary.open_questions.map((q) => q.message_id)).toContain("sashiko@example.com");
   });
 });
+
+describe("a mail reposted by B4 Relay", () => {
+  // Real shape: From is the relay, the author is in X-Original-From (b4 reads the same header).
+  const relayed = (id: string, subject: string, body: string, inReplyTo: string | null = null): string =>
+    `From: Real Author via B4 Relay <devnull+real.author.example.com@kernel.org>\n` +
+    `X-Original-From: Real Author <real@example.com>\n` +
+    `Message-ID: <${id}>\nSubject: ${subject}\n` +
+    `Date: Mon, 1 Dec 2026 00:00:00 +0000\n` +
+    (inReplyTo ? `In-Reply-To: <${inReplyTo}>\n` : "") + `\n${body}\n`;
+
+  it("keeps the archived From and the original author apart", async () => {
+    stubThread([relayed("cover@example.com", "[PATCH 0/1] foo: fix", "cover")]);
+    const page = await loadThreadPage("cover@example.com", {
+      bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 10
+    });
+    const only = page.messages[0]!;
+    expect(only.from).toEqual({ name: "Real Author via B4 Relay", address: "devnull+real.author.example.com@kernel.org" });
+    expect(only.original_from).toEqual({ name: "Real Author", address: "real@example.com" });
+  });
+
+  it("reports the author, not the relay, in the summary and the series", async () => {
+    stubThread([
+      relayed("cover@example.com", "[PATCH 0/1] foo: fix", "cover"),
+      relayed("p1@example.com", "[PATCH 1/1] foo: fix the thing", "patch", "cover@example.com")
+    ]);
+    const { records } = await loadThreadRecords("cover@example.com");
+    expect(records[0]).toMatchObject({
+      from_email: "devnull+real.author.example.com@kernel.org",
+      author_email: "real@example.com",
+      author_name: "Real Author"
+    });
+
+    const series = buildSeries(records, "p1@example.com");
+    expect(series.cover_letter!.from).toEqual({ name: "Real Author", email: "real@example.com" });
+    expect(series.patches[0]!.from).toEqual({ name: "Real Author", email: "real@example.com" });
+
+    const summary = summarizeThread(records, series, "cover@example.com", patchStatusesOf(records, series).patches);
+    expect(summary.participants).toEqual([{ email: "real@example.com", name: "Real Author", messages: 2 }]);
+    expect(summary.first_post!.from).toBe("real@example.com");
+  });
+
+  it("falls back to From when there is no X-Original-From", async () => {
+    stubThread([message("plain@example.com", "[PATCH] foo", "body")]);
+    const { records } = await loadThreadRecords("plain@example.com");
+    expect(records[0]).toMatchObject({
+      from_email: "venkat@example.com",
+      author_email: "venkat@example.com",
+      author_name: "Venkat"
+    });
+  });
+});

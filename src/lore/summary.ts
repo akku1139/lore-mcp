@@ -61,8 +61,9 @@ export interface ThreadSummary {
   notes: string[];
 }
 
+/** The author, after a relay's X-Original-From is applied. */
 function who(r: ThreadRecord): string {
-  return r.from_email || r.from_name;
+  return r.author_email || r.author_name || r.from_email || r.from_name;
 }
 
 /**
@@ -167,9 +168,9 @@ export function summarizeThread(
 
   const counts = new Map<string, { email: string; name: string; messages: number }>();
   for (const r of records) {
-    const key = (r.from_email || r.from_name).toLowerCase();
+    const key = who(r).toLowerCase();
     if (!key) continue;
-    const entry = counts.get(key) ?? { email: r.from_email, name: r.from_name, messages: 0 };
+    const entry = counts.get(key) ?? { email: r.author_email || r.from_email, name: r.author_name || r.from_name, messages: 0 };
     entry.messages += 1;
     counts.set(key, entry);
   }
@@ -217,7 +218,7 @@ export function summarizeThread(
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null || r.subject_info.isForward) continue;
     const answer = (repliesByParent.get(r.message_id) ?? [])
-      .find((s) => s.index > r.index && s.from_email !== r.from_email);
+      .find((s) => s.index > r.index && (s.author_email || s.from_email) !== (r.author_email || r.from_email));
     if (answer) {
       for (const question of r.questions) {
         answeredQuestions.push({

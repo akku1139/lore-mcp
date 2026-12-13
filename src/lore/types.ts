@@ -35,6 +35,8 @@ export interface ParsedLoreMessage {
   subject: string | null;
   /** Original author (From). For B4 / list relays this may differ from the patch author. */
   from: unknown;
+  /** The author a relay moved out of From ("X-Original-From"), when the header is present. */
+  original_from?: unknown;
   /** Raw Sender header; relays such as B4 set it to the mailing-list relay address. */
   sender: string | null;
   to: unknown[];

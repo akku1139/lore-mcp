@@ -355,6 +355,12 @@ export interface ThreadRecord {
   date: string | null;
   from_name: string;
   from_email: string;
+  /**
+   * The author with a relay applied: when the mail was reposted by B4 Relay (or similar), From is
+   * the relay and X-Original-From names the person. Equal to from_* when there is no such header.
+   */
+  author_name: string;
+  author_email: string;
   to: string[];
   cc: string[];
   sender: string | null;
@@ -393,6 +399,8 @@ function addressList(values: unknown[]): string[] {
 
 export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecord {
   const from = addressParts(message.from);
+  const original = addressParts(message.original_from);
+  const author = original.email ? original : from;
   const lines = message.body_undecodable ? [] : ownLines(message.body);
   const mask = diffMask(lines);
   return {
@@ -403,6 +411,8 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
     date: message.date,
     from_name: from.name,
     from_email: from.email,
+    author_name: author.name,
+    author_email: author.email,
     to: addressList(message.to),
     cc: addressList(message.cc),
     sender: message.sender,

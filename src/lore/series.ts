@@ -82,7 +82,7 @@ function patchView(record: ThreadRecord): PatchView {
     version: record.subject_info.version,
     subject: record.subject,
     message_id: record.message_id,
-    from: { name: record.from_name, email: record.from_email },
+    from: { name: record.author_name, email: record.author_email },
     date: record.date,
     trailers: record.trailers
   };
@@ -256,7 +256,7 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
       ? {
           message_id: cover.message_id,
           subject: cover.subject,
-          from: { name: cover.from_name, email: cover.from_email },
+          from: { name: cover.author_name, email: cover.author_email },
           date: cover.date,
           trailers: cover.trailers,
           changelog: changelogOf(coverLines),

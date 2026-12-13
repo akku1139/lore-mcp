@@ -183,7 +183,7 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
             state: hit.verdict === "applied" ? "possibly_applied" : hit.verdict,
             attribution: "series_reply",
             message_id: reply.message_id,
-            from: reply.from_email || reply.from_name,
+            from: reply.author_email || reply.author_name || reply.from_email || reply.from_name,
             date: reply.date,
             line: hit.line,
             commit: hit.commit,
@@ -192,7 +192,7 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
         }
         continue;
       }
-      const from = reply.from_email || reply.from_name;
+      const from = reply.author_email || reply.author_name || reply.from_email || reply.from_name;
       if (attribution !== "series_reply") {
         for (const trailer of reply.trailers.filter((t: Trailer) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) {
           reviews.push({ name: trailer.name, value: trailer.value, message_id: reply.message_id, kind: "trailer" });
@@ -256,7 +256,7 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
             state: matches ? "applied" : "possibly_applied",
             attribution: "applied_list",
             message_id: notice.message_id,
-            from: notice.from_email || notice.from_name,
+            from: notice.author_email || notice.author_name || notice.from_email || notice.from_name,
             date: notice.date,
             line: `[${entry.index}/${entry.total}] ${entry.subject}`,
             commit: entry.commit,

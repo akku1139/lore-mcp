@@ -113,7 +113,9 @@ export function createServer(): McpServer {
         "Fetch and parse one message from lore.kernel.org. Accepts a Message-ID or a lore.kernel.org URL. " +
         "Returns headers, decoded body and content metadata. lore serves the message as a one-message mbox, so the " +
         "mbox envelope line is removed and the body's mboxrd \">From\" quoting is reversed; raw is therefore a plain " +
-        "RFC 5322 message. Use include_raw=false to omit it.",
+        "RFC 5322 message. from is the archived From header; when a relay reposted the mail (B4 Relay and similar) " +
+        "that is the relay, and original_from carries the author the X-Original-From header names. " +
+        "Use include_raw=false to omit it.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID, or https://lore.kernel.org/... message URL"),
         include_raw: z.boolean().default(true)
@@ -229,7 +231,9 @@ export function createServer(): McpServer {
     {
       description:
         "Summarise a thread without its full text. message_count counts distinct messages (one mail archived by two lists counts once). " +
-        "first_post / last_message are the earliest and latest by Date header; archive_first / archive_last are lore's archive order. " +
+        "first_post / last_message are the earliest and latest by Date header; archive_first / archive_last are lore's archive order, " +
+        "and timeline lists every message in that same archive order (index is the position in it). " +
+        "Participants and the from fields name the author: when a relay reposted the mail, X-Original-From is used instead of the relay. " +
         "timeline gives each message a kind: cover, patch, review, decision (a reply stating applied / queued / rejected / changes requested), " +
         "question (a reply asking something), reply (any other reply), pull_request and announcement (top-level postings of that kind), " +
         "forward (a forwarded message, classified by what it relays), other (any other top-level message). Forwarded messages never " +

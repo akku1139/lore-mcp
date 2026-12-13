@@ -14,6 +14,8 @@ It deliberately does not mirror or index the archive. All search and message dat
 
 `message_id` accepts either a raw Message-ID or an HTTPS URL on the exact host `lore.kernel.org`. Arbitrary URLs are never fetched. `list` is validated before it is used in the request path.
 
+A mail reposted by a relay (B4 Relay, `devnull+...@kernel.org`) has the relay in `From`. The author is kept separate: `lore_get_message` and `lore_get_thread` return `original_from` (from `X-Original-From`, the header b4 itself reads), and the series, status and summary report the author rather than the relay.
+
 ## Runtime limits
 
 - Upstream requests time out after 15 seconds.
