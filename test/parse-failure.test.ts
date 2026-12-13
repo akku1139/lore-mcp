@@ -2,6 +2,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadThreadPage, loadThreadRecords } from "../src/lore/client";
 import { recoverHeaderFields } from "../src/lore/email";
+import { buildSeries } from "../src/lore/series";
 
 const encoder = new TextEncoder();
 afterEach(() => vi.unstubAllGlobals());
@@ -47,7 +48,7 @@ describe("recoverHeaderFields", () => {
 
   it("returns nulls for a message with no headers at all", () => {
     expect(recoverHeaderFields(encoder.encode("just a body, no fields\n"))).toEqual({
-      message_id: null, subject: null, in_reply_to: null, date: null
+      message_id: null, subject: null, in_reply_to: null, references: null, date: null
     });
   });
 });
@@ -76,5 +77,30 @@ describe("a message the MIME parser rejects", () => {
     expect(broken, "a message with a Message-ID must not vanish from the analysis").toBeDefined();
     expect(broken!.body_undecodable).toBe(true);
     expect(broken!.subject).toBe("Deep one");
+  });
+});
+
+describe("a parse-failed patch that is linked only by References", () => {
+  it("stays in its series", async () => {
+    // The cover and patch 1 form the series; patch 2 cannot be parsed, so the only thing that ties
+    // it to the cover is its References header.
+    const cover = plain("cover@example.com", "[PATCH v1 0/2] foo: fixes")
+      .replace("ordinary body", "cover letter");
+    const patch1 = plain("p1@example.com", "[PATCH v1 1/2] foo: one")
+      .replace("Date:", "In-Reply-To: <cover@example.com>\nReferences: <cover@example.com>\nDate:");
+    const broken = deeplyNested("p2@example.com").replace(
+      "Subject: Deep one\n",
+      "Subject: [PATCH v1 2/2] foo: two\nReferences: <cover@example.com>\n"
+    );
+    stubThread([cover, patch1, broken]);
+
+    const { records } = await loadThreadRecords("cover@example.com");
+    const recovered = records.find((r) => r.message_id === "p2@example.com");
+    expect(recovered, "the parse-failed patch must keep its Message-ID").toBeDefined();
+    expect(recovered!.references).toContain("cover@example.com");
+
+    const series = buildSeries(records, "cover@example.com");
+    expect(series.patches.map((p) => p.message_id)).toContain("p2@example.com");
+    expect(series.missing_patch_indices).toEqual([]);
   });
 });

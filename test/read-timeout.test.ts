@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchRawMessage, loadThreadPage } from "../src/lore/client";
+import { fetchRawMessage, loadThreadPage, searchLore } from "../src/lore/client";
 import { REQUEST_TIMEOUT_MS } from "../src/lore/limits";
 import { LoreError } from "../src/lore/types";
 
@@ -101,5 +101,68 @@ describe("a thread mbox that stalls while it is being read later", () => {
     expect((error as LoreError).kind).toBe("timeout");
     expect((error as LoreError).retryable).toBe(true);
     expect((error as LoreError).message).toMatch(/timed out while the response body was being read/);
+  });
+});
+
+describe("a search whose Atom body stalls", () => {
+  it("is a timeout too, not an internal error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const signal = init?.signal;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode("<?xml version=\"1.0\"?><feed><entry>"));
+          signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("The operation was aborted.", "AbortError"));
+          });
+        }
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "application/atom+xml" } });
+    }));
+
+    vi.useFakeTimers();
+    const pending = searchLore({ list: "all", query: "dma-buf", limit: 3, offset: 0 });
+    const settled = failureOf(() => pending);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1);
+    const error = await settled;
+
+    expect(error).toBeInstanceOf(LoreError);
+    expect((error as LoreError).kind).toBe("timeout");
+    expect((error as LoreError).retryable).toBe(true);
+    expect((error as LoreError).message).toMatch(/lore search.*timed out while the response body was being read/);
+  });
+});
+
+describe("a gzip body that arrived complete but does not decode", () => {
+  const request = { bodyMode: "preview" as const, includeQuoted: false, includeDiff: false, offset: 0, limit: 10 };
+
+  it("is parse_failed and not retryable, unlike a broken transfer", async () => {
+    const notGzip = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(notGzip.slice().buffer as ArrayBuffer, {
+      status: 200,
+      headers: { "content-type": "application/gzip", "content-length": String(notGzip.byteLength) }
+    })));
+
+    const error = await failureOf(() => loadThreadPage("t@example.com", request));
+    expect(error).toBeInstanceOf(LoreError);
+    expect((error as LoreError).kind).toBe("parse_failed");
+    expect((error as LoreError).retryable).toBe(false);
+    expect((error as LoreError).message).toMatch(/gzip stream that could not be decoded/);
+  });
+
+  it("stays a retryable network error when the transfer stopped short", async () => {
+    const mbox = gzipSync(encoder.encode(
+      "From mboxrd@z Thu Jan  1 00:00:00 1970\nMessage-ID: <t@example.com>\nSubject: t\n\nbody\n"
+    ));
+    const half = mbox.subarray(0, Math.floor(mbox.length / 2));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(half).buffer as ArrayBuffer, {
+      status: 200,
+      // the upstream promised the whole thing, and delivered half of it
+      headers: { "content-type": "application/gzip", "content-length": String(mbox.length) }
+    })));
+
+    const error = await failureOf(() => loadThreadPage("t@example.com", request));
+    expect(error).toBeInstanceOf(LoreError);
+    expect((error as LoreError).kind).toBe("network");
+    expect((error as LoreError).retryable).toBe(true);
   });
 });

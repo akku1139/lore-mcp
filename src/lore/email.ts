@@ -98,6 +98,8 @@ export interface RecoveredHeaders {
   message_id: string | null;
   subject: string | null;
   in_reply_to: string | null;
+  /** The chain a patch series is resolved through, so it has to survive a parse failure too. */
+  references: string | null;
   date: string | null;
 }
 
@@ -123,6 +125,7 @@ export function recoverHeaderFields(bytes: Uint8Array): RecoveredHeaders {
     message_id: value("message-id"),
     subject: value("subject"),
     in_reply_to: value("in-reply-to"),
+    references: value("references"),
     date: value("date")
   };
 }

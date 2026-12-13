@@ -361,6 +361,13 @@ export async function checkedResponseBytes(
   return readStreamWithLimit(response.body, maximumBytes, label, { requestUrl, elapsedMs, signal });
 }
 
+export interface GuardHooks {
+  /** How to turn a read failure into a LoreError. Defaults to classifyReadError(). */
+  classify?: (error: unknown) => LoreError;
+  /** Called once when the wrapped stream ends cleanly (its transport delivered everything). */
+  onEnd?: () => void;
+}
+
 /**
  * Re-throw failures of a stream the caller reads later (a decompressed mbox) as classified
  * LoreErrors, so a timeout or a truncated body does not surface as an internal error.
@@ -368,24 +375,68 @@ export async function checkedResponseBytes(
 export function guardedStream(
   stream: ReadableStream<Uint8Array>,
   label: string,
-  context: ReadContext
+  context: ReadContext,
+  hooks: GuardHooks = {}
 ): ReadableStream<Uint8Array> {
   const reader = stream.getReader();
+  const classify = hooks.classify
+    ?? ((error: unknown) => classifyReadError(error, { label, requestUrl: context.requestUrl, elapsedMs: context.elapsedMs, signal: context.signal }));
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
         if (done) {
+          hooks.onEnd?.();
           controller.close();
           return;
         }
         controller.enqueue(value);
       } catch (error) {
-        controller.error(classifyReadError(error, { label, requestUrl: context.requestUrl, elapsedMs: context.elapsedMs, signal: context.signal }));
+        controller.error(classify(error));
       }
     },
     cancel(reason) {
       return reader.cancel(reason);
     }
   });
+}
+
+export interface DecompressionContext extends ReadContext {
+  /** The compressed stream delivered its last byte: the body that arrived is complete. */
+  transportComplete: boolean;
+  bytesRead: number;
+  /** Content-Length, when the upstream declared one. */
+  expectedBytes: number | null;
+}
+
+/**
+ * A gzip body that cannot be decoded is not the same failure as a connection that broke: if the
+ * whole response arrived, retrying the same request will produce the same bytes. Only a transfer
+ * that stopped early (or an aborted request) is worth retrying.
+ */
+export function classifyDecompressionError(error: unknown, label: string, context: DecompressionContext): LoreError {
+  if (error instanceof LoreError) return error;
+  const truncated = context.expectedBytes !== null && context.bytesRead < context.expectedBytes;
+  if (context.signal?.aborted || !context.transportComplete || truncated) {
+    return classifyReadError(error, {
+      label,
+      requestUrl: context.requestUrl,
+      elapsedMs: context.elapsedMs,
+      signal: context.signal
+    });
+  }
+  const cause = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return new LoreError(
+    formatUpstreamReport({
+      kind: "parse_failed",
+      label: `${label} returned a gzip stream that could not be decoded`,
+      requestUrl: context.requestUrl,
+      elapsedMs: context.elapsedMs,
+      networkError: cause,
+      hint:
+        `The whole response arrived (${context.bytesRead} bytes) but it is not a complete gzip stream. ` +
+        "Retrying is unlikely to help; fetch the thread a page at a time, or read single messages by Message-ID."
+    }),
+    { cause: error, kind: "parse_failed" }
+  );
 }

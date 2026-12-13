@@ -24,7 +24,7 @@ describe("diff blocks: context lines and headerless diffs", () => {
   });
 
   it("a '+' question inside a hunk, after a context line, is not a question", () => {
-    const body = "diff --git a/foo.c b/foo.c\n@@ -1 +1 @@\n context\n \n+what is this?";
+    const body = "diff --git a/foo.c b/foo.c\n@@ -1,2 +1,3 @@\n context\n \n+what is this?";
     const r = recordOf(0, msg("q@x", body));
     expect(r.questions).toEqual([]);
   });
@@ -40,7 +40,7 @@ describe("diff blocks: context lines and headerless diffs", () => {
   });
 
   it("the mask is true for every line of a block and false after its end", () => {
-    const lines = ["Intro", "diff --git a/x b/x", "@@ -1 +1 @@", " ctx", "-old", "+new", "", "Prose"];
+    const lines = ["Intro", "diff --git a/x b/x", "@@ -1,2 +1,2 @@", " ctx", "-old", "+new", "", "Prose"];
     expect(diffMask(lines)).toEqual([false, true, true, true, true, true, false, false]);
   });
 });
@@ -136,5 +136,47 @@ describe("prose starting with @@ is not a diff anywhere", () => {
     expect(isDiffLine("@@ special syntax marks a placeholder here.", false)).toBe(false);
     expect(isDiffLine("@@ -1,3 +1,4 @@", false)).toBe(true);
     expect(state(body)).toBe("changes_requested");
+  });
+});
+
+describe("a bullet written right under a hunk", () => {
+  const body = "diff --git a/foo.c b/foo.c\n@@ -1 +1 @@\n-old\n+new\n- Please fix the locking in v2.";
+
+  it("is prose, because the hunk header's line counts are used up", () => {
+    const lines = body.split("\n");
+    expect(diffMask(lines).at(-1)).toBe(false);
+  });
+
+  it("survives stripDiff instead of being omitted with the diff", () => {
+    const stripped = stripDiff(body);
+    expect(stripped.text).toContain("- Please fix the locking in v2.");
+    expect(stripped.text).toContain("[diff omitted: 4 lines;");
+  });
+
+  it("still counts for the status scan", () => {
+    expect(state(body)).toBe("changes_requested");
+  });
+
+  it("is not revived from inside a hunk that declared more lines", () => {
+    // Here the bullet really is a removed line: the hunk says two old lines.
+    const inside = "diff --git a/foo.c b/foo.c\n@@ -1,2 +1 @@\n-old\n- Please fix the locking in v2.\n+new";
+    expect(state(inside)).toBe("posted");
+  });
+});
+
+describe("several diff blocks in one body", () => {
+  it("keeps the hunkless-fragment fallback per block, not per body", () => {
+    const lines = [
+      "Intro",
+      "diff --git a/x b/x",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "",
+      "More prose",
+      "diff --git a/y b/y",
+      "+fragment without a hunk header"
+    ];
+    expect(diffMask(lines)).toEqual([false, true, true, true, true, false, false, true, true]);
   });
 });

@@ -3,6 +3,7 @@ import { AtomReducer, parseAtomFeed } from "./atom";
 import {
   assertUsableResponse,
   checkedResponseBytes,
+  classifyDecompressionError,
   fetchLoreResponse,
   formatUpstreamReport,
   guardedStream,
@@ -32,7 +33,13 @@ export interface SearchInput extends SearchFilters {
 const NO_RESULTS_RE = /No results found/i;
 
 /** Read an Atom response, keeping only the first `maxEntries` entries and short snippets. */
-async function readAtomEntries(initial: Response, maxEntries: number, requestUrl: string, elapsedMs: number): Promise<string> {
+async function readAtomEntries(
+  initial: Response,
+  maxEntries: number,
+  requestUrl: string,
+  elapsedMs: number,
+  signal?: AbortSignal
+): Promise<string> {
   let response = initial;
   const isHtml = /text\/html/i.test(response.headers.get("content-type") ?? "");
   if (isHtml && (response.status === 404 || response.ok)) {
@@ -42,8 +49,11 @@ async function readAtomEntries(initial: Response, maxEntries: number, requestUrl
     response = new Response(preview.bytes.slice().buffer as ArrayBuffer, { status: response.status, statusText: response.statusText, headers: response.headers });
   }
   await assertUsableResponse(response, "lore search", requestUrl, elapsedMs);
-  const stream = response.body;
-  if (!stream) throw new LoreError("lore search: response body is empty", { kind: "upstream_unavailable" });
+  const body = response.body;
+  if (!body) throw new LoreError("lore search: response body is empty", { kind: "upstream_unavailable" });
+  // Read the feed through the same guard as every other body: a search whose results stop arriving
+  // after the headers must be reported as a timeout, not as an internal error.
+  const stream = guardedStream(body, "lore search", { requestUrl, elapsedMs, signal });
 
   const reducer = new AtomReducer(maxEntries);
   const decoder = new TextDecoder("utf-8", { fatal: false });
@@ -85,7 +95,7 @@ export async function searchLore(input: SearchInput): Promise<LoreSearchResult> 
   const upstream = await fetchLoreResponse(url, "application/atom+xml, application/xml;q=0.9, */*;q=0.1");
   let items;
   try {
-    const xml = await readAtomEntries(upstream.response, input.limit, url.toString(), upstream.elapsedMs);
+    const xml = await readAtomEntries(upstream.response, input.limit, url.toString(), upstream.elapsedMs, upstream.signal);
     try {
       // An offset past the last result is an empty feed: "</feed>" alone, or nothing for an empty page.
       const trimmed = xml.trim();
@@ -167,16 +177,30 @@ async function fetchThreadStream(messageId: string): Promise<{ stream: ReadableS
         controller.enqueue(chunk);
       }
     }));
-    const decompressed = boundedCompressed.pipeThrough(
+    // The mbox is read long after this function returns, so failures are classified here rather
+    // than reaching the tool layer as internal errors. The two layers are separate: a transport
+    // failure (timeout, reset, short read) is retryable, while a body that arrived complete and
+    // still does not decode is not.
+    let transportComplete = false;
+    const context = {
+      requestUrl: url.toString(),
+      elapsedMs: upstream.elapsedMs,
+      signal: upstream.signal
+    };
+    const transport = guardedStream(boundedCompressed, "lore thread", context, {
+      onEnd: () => { transportComplete = true; }
+    });
+    const decompressed = transport.pipeThrough(
       new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>
     );
-    // The mbox is read long after this function returns, so map read failures (timeout, truncated
-    // body) to classified errors here instead of letting them reach the tool layer as internal.
     return {
-      stream: guardedStream(decompressed, "lore thread", {
-        requestUrl: url.toString(),
-        elapsedMs: upstream.elapsedMs,
-        signal: upstream.signal
+      stream: guardedStream(decompressed, "lore thread", context, {
+        classify: (error) => classifyDecompressionError(error, "lore thread", {
+          ...context,
+          transportComplete,
+          bytesRead: compressedBytes,
+          expectedBytes: Number.isFinite(contentLength) ? contentLength : null
+        })
       }),
       done: upstream.cleanup
     };
@@ -193,7 +217,7 @@ function unparsedMessage(index: number, reason: string, bytes: Uint8Array): Pars
   return {
     message_id: recovered.message_id, subject: recovered.subject, from: null, sender: null, to: [], cc: [],
     date: recovered.date,
-    in_reply_to: recovered.in_reply_to, references: null, mailing_list: null, headers: [],
+    in_reply_to: recovered.in_reply_to, references: recovered.references, mailing_list: null, headers: [],
     content_type: null, transfer_encoding: null, charset: null,
     body_decoding: "undecodable", body_undecodable: true,
     body_note: `Message ${index} could not be parsed (${reason}); headers were recovered from the raw bytes.`,
