@@ -51,6 +51,10 @@ export interface ReviewTag {
   name: string;
   value: string;
   message_id: string | null;
+  /** "trailer" is a Reviewed-by / Acked-by / Tested-by line; "ai_review" is an automated review. */
+  kind?: "trailer" | "ai_review";
+  /** For an ai_review: what the bot reported, by severity. */
+  severities?: { critical: number; high: number; medium: number; low: number };
 }
 
 export interface PatchStatus {
@@ -189,9 +193,23 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
         continue;
       }
       const from = reply.from_email || reply.from_name;
-      for (const trailer of reply.trailers.filter((t: Trailer) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) {
-        if (attribution === "series_reply") continue; // series-wide tags do not identify a patch
-        reviews.push({ name: trailer.name, value: trailer.value, message_id: reply.message_id });
+      if (attribution !== "series_reply") {
+        for (const trailer of reply.trailers.filter((t: Trailer) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) {
+          reviews.push({ name: trailer.name, value: trailer.value, message_id: reply.message_id, kind: "trailer" });
+        }
+        // An automated review reports findings instead of a trailer. It is still a review of this
+        // patch, and without it the patch looked untouched ("posted", reviews: []).
+        if (reply.review_report) {
+          const { findings, severities } = reply.review_report;
+          reviews.push({
+            name: "AI review",
+            value: `${findings} finding${findings === 1 ? "" : "s"}: ` +
+              `critical ${severities.critical}, high ${severities.high}, medium ${severities.medium}, low ${severities.low}`,
+            message_id: reply.message_id,
+            kind: "ai_review",
+            severities
+          });
+        }
       }
       for (const hit of reply.verdicts) {
         evidence.push({
@@ -297,7 +315,7 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       states: PRIORITY.filter((s) => states.has(s)),
       applied,
       listed_in_applied_notice: listed,
-      reviews: uniqueBy(reviews, (r) => `${r.name}|${r.value}|${r.message_id}`),
+      reviews: uniqueBy(reviews, (r) => `${r.kind ?? "trailer"}|${r.name}|${r.value}|${r.message_id}`),
       superseded_by: supersededBy,
       evidence: uniqueBy(evidence, (e) => `${e.message_id}|${e.state}|${e.line}`),
       notes

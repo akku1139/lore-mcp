@@ -104,11 +104,90 @@ export interface Trailer {
   line: string;
 }
 
+/** An automated code review (Sashiko and similar bots), as far as it can be read from the text. */
+export interface ReviewReport {
+  /** Each finding the bot lists, by severity. */
+  severities: { critical: number; high: number; medium: number; low: number };
+  /** How many findings the message announces or lists. */
+  findings: number;
+}
+
+const SEVERITY_RE = /\[(?:Severity:\s*)?(Critical|High|Medium|Low)\]/i;
+const SEVERITY_BULLET_RE = /^\s*[-*]\s*\[(Critical|High|Medium|Low)\]/i;
+const AI_REVIEW_SUMMARY_RE = /\b(?:ai|automated)\s+(?:code\s+)?review\b[^\n]*?\b(\d+)\s+(?:potential\s+)?issues?\b/i;
+
+/**
+ * A reply that is an automated review of the patch it answers. These bots report findings as
+ * "- [High] subject" or "[Severity: High]" instead of a Reviewed-by trailer, so without this they
+ * looked like an ordinary reply that happens to ask questions, and their findings never reached the
+ * patch status.
+ */
+export function reviewReportOf(lines: string[]): ReviewReport | null {
+  const none = { critical: 0, high: 0, medium: 0, low: 0 };
+  const fromBullets = { ...none };
+  const fromMarkers = { ...none };
+  let bullets = 0;
+  let markers = 0;
+  let announced: number | null = null;
+  for (const line of lines) {
+    const bullet = SEVERITY_BULLET_RE.exec(line);
+    if (bullet) {
+      bullets += 1;
+      fromBullets[bullet[1]!.toLowerCase() as keyof typeof fromBullets] += 1;
+      continue;
+    }
+    const marker = SEVERITY_RE.exec(line);
+    if (marker) {
+      markers += 1;
+      fromMarkers[marker[1]!.toLowerCase() as keyof typeof fromMarkers] += 1;
+      continue;
+    }
+    const summary = AI_REVIEW_SUMMARY_RE.exec(line);
+    if (summary) announced = Number(summary[1]);
+  }
+  // The opening list counts the findings; the "[Severity: X]" sections are the same findings again,
+  // so take one or the other rather than adding them up.
+  if (bullets > 0) return { severities: fromBullets, findings: bullets };
+  if (markers > 0) return { severities: fromMarkers, findings: markers };
+  if (announced !== null && announced > 0) return { severities: none, findings: announced };
+  return null;
+}
+
 const QUOTED_RE = /^\s*>/;
 
 /** Lines of a message body that were written by the author (not quoted from earlier mail). */
 export function ownLines(body: string): string[] {
   return body.split("\n").filter((line) => !QUOTED_RE.test(line));
+}
+
+/** A line that starts a new sentence, so it cannot be a wrapped continuation of the one above. */
+const STARTS_NEW_BLOCK_RE = /^(?:[-*+>]\s|\[|\d+[.)]\s)/;
+const ENDS_SENTENCE_RE = /[.:;!?]\s*$/;
+const TRAILER_LIKE_RE = new RegExp(`^\\s*(?:${TRAILER_NAMES.join("|")}):`, "i");
+
+/**
+ * The questions a message asks, with the lines they wrap over put back together. Taking only the
+ * line that ends in "?" turned "Does X omit the required Y clock for\nmediatek,foo?" into
+ * "mediatek,foo?" — the subject of the question was lost, which is the one part needed to answer it.
+ */
+export function questionsOf(lines: string[], mask: boolean[] = []): string[] {
+  const questions: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (isDiffLine(line, mask[index] ?? false)) continue;
+    if (!/\?\s*$/.test(line.trim())) continue;
+    const parts = [line.trim()];
+    for (let back = index - 1; back >= 0 && parts.length < 8; back -= 1) {
+      const previous = lines[back]!;
+      const trimmed = previous.trim();
+      if (trimmed === "" || isDiffLine(previous, mask[back] ?? false)) break;
+      if (STARTS_NEW_BLOCK_RE.test(trimmed) || TRAILER_LIKE_RE.test(trimmed)) break;
+      if (ENDS_SENTENCE_RE.test(trimmed)) break;
+      parts.unshift(trimmed);
+    }
+    const question = parts.join(" ").replace(/\s+/g, " ").slice(0, 300);
+    if (!questions.includes(question)) questions.push(question);
+  }
+  return questions;
 }
 
 const TRAILER_RE = new RegExp(`^\\s*(${TRAILER_NAMES.join("|")}):\\s*(.+?)\\s*$`, "i");
@@ -290,6 +369,8 @@ export interface ThreadRecord {
   applied_list: AppliedEntry[];
   mentioned_patch_numbers: number[];
   questions: string[];
+  /** Set when the message is an automated review (it lists findings by severity). */
+  review_report: ReviewReport | null;
 }
 
 function addressParts(value: unknown): { name: string; email: string } {
@@ -336,9 +417,7 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
       : hitsOf(lines),
     applied_list: appliedNoticeOf(lines),
     mentioned_patch_numbers: mentionedPatchNumbers(lines),
-    questions: lines
-      .map((l, i) => ({ l, i }))
-      .filter(({ l, i }) => !isDiffLine(l, mask[i] ?? false) && /\?\s*$/.test(l.trim()))
-      .map(({ l }) => l.trim().slice(0, 200))
+    questions: questionsOf(lines, mask),
+    review_report: reviewReportOf(lines)
   };
 }

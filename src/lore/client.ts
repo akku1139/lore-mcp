@@ -12,11 +12,12 @@ import {
 } from "./http";
 import { buildSearchQuery, type SearchFilters } from "./query";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
+import { firstMessageId } from "./email";
 import type { ParsedLoreMessage, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
 import { iterateMboxStream } from "./mbox-stream";
 import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
-import { recordOf, type ThreadRecord } from "./records";
+import { normalizeMid, recordOf, type ThreadRecord } from "./records";
 import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
 import { parseLoreMessage, recoverHeaderFields } from "./email";
 
@@ -226,6 +227,16 @@ function unparsedMessage(index: number, reason: string, bytes: Uint8Array): Pars
   };
 }
 
+/**
+ * Key used to drop the extra copies of one mail. lore's /all/ view of a thread holds a copy per
+ * inbox the message reached (B4 Relay plus the list, say), so a 14-entry mbox can be 9 messages.
+ * A message without a Message-ID cannot be matched, so it is kept as its own entry.
+ */
+function dedupeKey(bytes: Uint8Array, index: number): string {
+  const id = firstMessageId(bytes);
+  return id ? (normalizeMid(id) ?? id.trim().toLowerCase()) : `#${index}`;
+}
+
 async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: number): Promise<ParsedLoreMessage> {
   try {
     return await parseLoreMessage(bytes, { bodyLimit, includeRaw: false });
@@ -243,12 +254,18 @@ export async function loadThreadPage(messageIdInput: string, request: ThreadRequ
   const window = threadWindow(messageId, request);
   const { stream, done } = await fetchThreadStream(messageId);
   const kept: Array<{ index: number; bytes: Uint8Array }> = [];
+  const seen = new Set<string>();
   let total = 0;
   let keptBytes = 0;
   try {
     for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
-      total = message.index + 1;
-      if (message.index >= window.offset && message.index < window.offset + window.limit) {
+      const key = dedupeKey(message.bytes, message.index);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // Indices count distinct messages, so a page and a cursor never refer to a duplicate copy.
+      const index = total;
+      total += 1;
+      if (index >= window.offset && index < window.offset + window.limit) {
         keptBytes += message.bytes.byteLength;
         if (keptBytes > MAX_PAGE_RAW_BYTES) {
           throw new LoreError(
@@ -256,7 +273,7 @@ export async function loadThreadPage(messageIdInput: string, request: ThreadRequ
             { kind: "response_too_large" }
           );
         }
-        kept.push(message);
+        kept.push({ index, bytes: message.bytes });
       }
     }
   } finally {
@@ -278,10 +295,16 @@ export async function loadThreadRecords(messageIdInput: string): Promise<{ messa
   const messageId = normalizeMessageId(messageIdInput);
   const { stream, done } = await fetchThreadStream(messageId);
   const records: ThreadRecord[] = [];
+  const seen = new Set<string>();
   try {
     for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
-      const parsed = await parseMessageBytes(message.index, message.bytes, MAX_MESSAGE_BODY_CHARS);
-      records.push(recordOf(message.index, parsed));
+      const key = dedupeKey(message.bytes, message.index);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // The same distinct-message indices the thread page uses, so both views agree.
+      const index = records.length;
+      const parsed = await parseMessageBytes(index, message.bytes, MAX_MESSAGE_BODY_CHARS);
+      records.push(recordOf(index, parsed));
     }
   } finally {
     done();

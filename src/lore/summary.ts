@@ -129,6 +129,9 @@ function kindOf(r: ThreadRecord): TimelineKind {
   }
   const isReply = r.subject_info.isReply || r.in_reply_to !== null;
   if (r.trailers.some((t) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) return "review";
+  // An automated review is a review: it reports findings (and often phrases them as questions), so
+  // classifying it as a "question" hid the review behind the questions it asks.
+  if (r.review_report) return "review";
   if (r.verdicts.length > 0) return "decision";
   if (isReply && r.questions.length > 0) return "question";
   if (isReply) return "reply";

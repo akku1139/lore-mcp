@@ -94,6 +94,18 @@ function charsetOf(contentType: string | null): string | null {
 /** How much of a message is read when the MIME parser rejected it. */
 const RECOVERY_HEADER_BYTES = 64 * 1024;
 
+/**
+ * The Message-ID of a message, read from its header block without parsing the MIME. One mail can be
+ * archived once per inbox it reached, so a thread mbox holds the same message several times and the
+ * id is what tells them apart.
+ */
+export function firstMessageId(bytes: Uint8Array): string | null {
+  const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, RECOVERY_HEADER_BYTES));
+  const end = head.search(/\r?\n\r?\n/);
+  const headerText = end >= 0 ? head.slice(0, end) : head;
+  return /^message-id:[ \t]*([^\r\n]+)/im.exec(headerText)?.[1]?.trim() ?? null;
+}
+
 export interface RecoveredHeaders {
   message_id: string | null;
   subject: string | null;

@@ -1,0 +1,34 @@
+Thank you for your contribution! Sashiko AI review found 1 potential
+issue to consider:
+- [High] memory: mtk-smi: MT6983 sub-common omits required gals1 clock
+--
+
+commit 1d41c32d6609f6c923f1c224411d02a2531347ff
+Author: Venkat Yadlapati <venkat.yadlapati@yahoo.com>
+
+memory: mtk-smi: Add MT6983 support
+
+This commit adds MT6983 (Dimensity 9000) SMI LARB, common, and sub-common
+platform data and OF match table entries to mtk-smi.
+
+[ ... ]
+
+[Severity: High]
+Does reusing mtk_smi_sub_common_mt8195 omit the required gals1 clock for
+mediatek,mt6983-smi-sub-common?
+
+Commit "dt-bindings: memory: mediatek: smi: Add MT6983" requires four clocks
+(apb, smi, gals0, gals1) for mediatek,mt6983-smi-sub-common.  With
+MTK_SMI_GEN2_SUB_COMM and has_gals = true, mtk_smi_common_probe() only
+requests MTK_SMI_SUB_COM_GALS_REQ_CLK_NR (3) clocks and zero optional clocks.
+
+As a result, gals1 is never acquired or enabled in mtk_smi_common_resume(),
+allowing it to remain disabled or be gated by clk_disable_unused() and
+stalling transfers through the sub-common.
+
+Conversely, if MT6983 sub-commons have no GALS clocks as the binding commit
+message suggests, reusing mtk_smi_sub_common_mt8195 with has_gals = true
+will fail mtk_smi_common_probe() with -ENOENT when requesting gals0.
+
+--
+Sashiko AI review · https://sashiko.dev/#/patchset/20261213-aries-iommu-v1-0-707362ad3b10@yahoo.com?part=3

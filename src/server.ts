@@ -135,6 +135,7 @@ export function createServer(): McpServer {
     {
       description:
         "Fetch one page of a thread from lore.kernel.org, in archive order. The mbox is streamed, so large threads work. " +
+        "A message archived once per mailing list it reached is returned once (counts and cursors are per distinct message). " +
         "Defaults are low-context: body_mode=\"preview\", quoted replies and diffs omitted. " +
         "body_mode=\"headers\" for structure only, body_mode=\"full\" for complete bodies. " +
         "To continue, call again with the same message_id and cursor set to next_cursor. " +
