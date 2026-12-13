@@ -21,7 +21,8 @@ It deliberately does not mirror or index the archive. All search and message dat
 - Atom response: read as a stream; only the requested entries are kept, and each entry's `<content>` is cut to a short snippet. A 32 MiB stream cap bounds the worst case.
 - Raw message: 16 MiB maximum fetched (one message is held in memory); the body and raw text returned to the tool are clipped independently (100,000 characters each).
 - Thread mbox: streamed. The guards are 32 MiB compressed and 64 MiB decompressed (time and CPU bounds, not memory: messages are parsed one at a time, and a page keeps at most 16 MiB of raw message bytes).
-- Thread output: paged (default 10 messages per page, max 50); default body is a 1,000-character preview per message and a 60,000-character budget per page.
+- Thread mbox: a single message is also bounded at 16 MiB while it is being assembled. Without that, one oversized message is held in memory in full before any page limit could reject it, and a message whose body is one unwrapped line is bounded only by the whole-stream limit.
+- Thread output: paged (default 10 messages per page, max 50); default body is a 1,000-character preview per message and a 60,000-character budget per page. `max_body_chars` is honored up to 100,000 — the parser keeps what was asked for and the page then clips to it, so a long body is not cut at an internal 40,000-character ceiling any more. Raise `max_total_chars` as well when asking for long bodies on several messages.
 - MIME parser nesting, headers, parts, forwarded-message nesting, and forwarded-address counts are bounded.
 
 These are application-level guardrails, not a substitute for testing against unusually large real-world patch threads. In particular, Workers has a 128 MiB isolate memory limit; do not raise the mbox limits casually.
@@ -73,6 +74,7 @@ The Worker uses `DecompressionStream("gzip")`, which is part of the Workers runt
 
 - The original Python implementation used a regex-based Atom parser and a small custom header parser. This port uses an XML parser and a MIME parser, so malformed-message recovery and normalization can differ; test representative archived messages before treating it as byte-for-byte equivalent.
 - Both message paths decode one message the same way, through `normalizeMboxChunk()` in `src/lore/mbox.ts`: the mbox envelope line is stripped and the body's mboxrd `>From ` quoting is reversed. A thread is returned in archive order, but no reply tree is inferred.
+- Quoted replies and diffs are omitted from thread bodies unless requested. A diff is recognized by one rule (`isDiffStart()` in `src/lore/diff.ts`), shared with the patch-status scan, so a unified diff without `diff --git` headers is omitted too instead of being shipped while the status scan ignores it.
 - Attachment content is intentionally omitted; only metadata and decoded size are returned.
 - No alternate lore mirror is attempted. HTTP 404/429 and non-success upstream statuses are surfaced as tool errors.
 - The test suite covers URL validation, Atom extraction, and mboxrd splitting/unescaping. Live lore requests and a deployed Workers run are not performed by these tests.

@@ -1,4 +1,5 @@
 import type { ParsedLoreMessage } from "./types";
+import { isDiffStart } from "./diff";
 
 /** Strip angle brackets and whitespace from a Message-ID. */
 /**
@@ -160,10 +161,7 @@ export function diffMask(lines: string[]): boolean[] {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     if (!inBlock) {
-      const starts = /^diff --git /.test(line)
-        || /^@@ /.test(line)
-        || (/^--- /.test(line) && /^\+\+\+ /.test(lines[i + 1] ?? ""));
-      if (starts) {
+      if (isDiffStart(lines, i)) {
         inBlock = true;
         mask.push(true);
       } else {

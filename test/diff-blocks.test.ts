@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { diffMask, recordOf, type ThreadRecord } from "../src/lore/records";
+import { isDiffStart } from "../src/lore/diff";
+import { buildThreadPage, stripDiff } from "../src/lore/thread";
 import { patchStatusResult } from "../src/lore/analysis";
 import type { ParsedLoreMessage } from "../src/lore/types";
 
@@ -40,5 +42,49 @@ describe("diff blocks: context lines and headerless diffs", () => {
   it("the mask is true for every line of a block and false after its end", () => {
     const lines = ["Intro", "diff --git a/x b/x", "@@ -1 +1 @@", " ctx", "-old", "+new", "", "Prose"];
     expect(diffMask(lines)).toEqual([false, true, true, true, true, true, false, false]);
+  });
+});
+
+describe("stripDiff uses the same start rule as the status scan", () => {
+  it("omits a unified diff that has no git header", () => {
+    const body = "Here is the change.\n--- a/foo.c\n+++ b/foo.c\n@@ -1 +1 @@\n-old\n+new\n";
+    const stripped = stripDiff(body);
+    expect(stripped.removed).toBeGreaterThan(0);
+    expect(stripped.text).toContain("Here is the change.");
+    expect(stripped.text).toContain("[diff omitted:");
+    expect(stripped.text).not.toContain("+++ b/foo.c");
+  });
+
+  it("starts where diffMask() starts, for every shape of diff", () => {
+    for (const body of [
+      "text\ndiff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n",
+      "text\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
+      "text\n@@ -1 +1 @@\n-a\n+b\n"
+    ]) {
+      const lines = body.split("\n");
+      const start = lines.findIndex((_line, index) => isDiffStart(lines, index));
+      expect(start).toBe(diffMask(lines).indexOf(true));
+      expect(stripDiff(body).removed).toBe(lines.length - start);
+    }
+  });
+
+  it("does not treat a dashes line without a +++ line as a diff", () => {
+    for (const body of [
+      "before\n--- not a diff header\n--- another\n\nafter\n",
+      "as requested, see below\n---\n\nend\n"
+    ]) {
+      expect(stripDiff(body)).toEqual({ text: body, removed: 0 });
+    }
+  });
+
+  it("the thread page omits a headerless diff unless include_diff is set", () => {
+    const parsed = msg("p@x", "Cover text.\n--- a/foo.c\n+++ b/foo.c\n@@ -1 +1 @@\n-old\n+new\n");
+    const base = { bodyMode: "full" as const, includeQuoted: false, offset: 0, limit: 10 };
+    const omitted = buildThreadPage("p@x", [parsed], { ...base, includeDiff: false });
+    expect(omitted.messages[0]!.body).toContain("[diff omitted:");
+    expect(omitted.messages[0]!.body).not.toContain("+++ b/foo.c");
+    expect(omitted.messages[0]!.diff_lines_omitted).toBeGreaterThan(0);
+    const shown = buildThreadPage("p@x", [parsed], { ...base, includeDiff: true });
+    expect(shown.messages[0]!.body).toContain("+++ b/foo.c");
   });
 });

@@ -9,6 +9,7 @@ import { patchStatusResult, seriesResult, summaryResult } from "./lore/analysis"
 import { patchStatusesOf } from "./lore/status";
 import { summarizeThread } from "./lore/summary";
 import { THREAD_DEFAULTS } from "./lore/thread";
+import { MAX_MESSAGE_BODY_CHARS } from "./lore/limits";
 import { LoreError } from "./lore/types";
 
 function toolError(error: unknown) {
@@ -145,10 +146,12 @@ export function createServer(): McpServer {
         offset: z.number().int().min(0).max(100_000).default(0).describe("Index of the first message to return (ignored when cursor is set)"),
         limit: z.number().int().min(1).max(THREAD_DEFAULTS.maxLimit).default(THREAD_DEFAULTS.limit),
         body_mode: z.enum(["headers", "preview", "full"]).default("preview"),
-        max_body_chars: z.number().int().min(0).max(100_000).optional().describe("Per-message body limit"),
-        max_total_chars: z.number().int().min(0).max(500_000).optional().describe("Body budget for the whole page"),
+        max_body_chars: z.number().int().min(0).max(MAX_MESSAGE_BODY_CHARS).optional()
+          .describe("Per-message body limit, honored up to 100000 (default 1000 in preview mode, 20000 in full)"),
+        max_total_chars: z.number().int().min(0).max(500_000).optional()
+          .describe("Body budget for the whole page (default 60000); raise it when asking for long bodies"),
         include_quoted: z.boolean().default(false),
-        include_diff: z.boolean().default(false)
+        include_diff: z.boolean().default(false).describe("Include diff hunks (a diff is omitted by default)")
       })
     },
     async (input) => {

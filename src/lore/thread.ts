@@ -1,3 +1,5 @@
+import { isDiffStart } from "./diff";
+import { MAX_MESSAGE_BODY_CHARS } from "./limits";
 import type { BodyDecoding, ParsedLoreMessage } from "./types";
 import { LoreError } from "./types";
 
@@ -126,10 +128,14 @@ export function stripQuoted(body: string): { text: string; removed: number } {
   return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n"), removed };
 }
 
-/** Replace everything from the first `diff --git` line onward with a short marker. */
+/**
+ * Replace everything from the start of the first diff onward with a short marker. "Start" is
+ * isDiffStart(), the same rule the status scan uses, so a diff without a `diff --git` header is
+ * omitted here too instead of being shipped when include_diff=false.
+ */
 export function stripDiff(body: string): { text: string; removed: number } {
   const lines = body.split("\n");
-  const start = lines.findIndex((line) => line.startsWith("diff --git "));
+  const start = lines.findIndex((_line, index) => isDiffStart(lines, index));
   if (start === -1) return { text: body, removed: 0 };
   const removed = lines.length - start;
   const kept = lines.slice(0, start).join("\n").trimEnd();
@@ -171,6 +177,18 @@ export interface ThreadWindow {
   limit: number;
   /** Total recorded in the cursor, if one was given; must match the thread when it is read. */
   cursorTotal: number | null;
+}
+
+/**
+ * How much of each body the parser has to keep for this request. The parser used to stop at
+ * MAX_THREAD_BODY_CHARS (40,000) no matter what the caller asked for, so max_body_chars=100000
+ * came back as a body cut at 40,000 with body_truncated=true. Parse for what was asked (bounded by
+ * the tool's own maximum); the page then clips to the per-message and per-page budgets as before.
+ */
+export function parseBodyChars(request: ThreadRequest): number {
+  const requested = request.maxBodyChars
+    ?? (request.bodyMode === "full" ? THREAD_DEFAULTS.fullBodyChars : THREAD_DEFAULTS.previewBodyChars);
+  return Math.min(Math.max(requested, 0), MAX_MESSAGE_BODY_CHARS);
 }
 
 /**
@@ -223,15 +241,19 @@ export function assembleThreadPage(
 
   for (const [position, message] of pageMessages.entries()) {
     const view = viewOf(offset + position, message);
-    if (message.body_undecodable) {
-      view.body_omitted_reason = "undecodable";
-      views.push(view);
-      bodiesTruncated += 1;
-      continue;
-    }
+    // Asked for no bodies: every body is omitted by request, so nothing here is "truncated" — even
+    // a body the parser could not decode, which the caller did not want anyway.
     if (request.bodyMode === "headers") {
       view.body_omitted_reason = "headers_only";
       views.push(view);
+      continue;
+    }
+    if (message.body_undecodable) {
+      view.body_omitted_reason = "undecodable";
+      // Withheld is not "complete": keep body_truncated consistent with body_truncated_count.
+      view.body_truncated = true;
+      views.push(view);
+      bodiesTruncated += 1;
       continue;
     }
 

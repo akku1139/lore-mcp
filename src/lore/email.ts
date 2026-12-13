@@ -1,5 +1,5 @@
 import PostalMime from "postal-mime";
-import { MAX_MESSAGE_BODY_CHARS, MAX_RAW_CHARS, MAX_THREAD_BODY_CHARS } from "./limits";
+import { MAX_MESSAGE_BODY_CHARS, MAX_RAW_CHARS } from "./limits";
 import { normalizeMboxChunk } from "./mbox";
 import type { BodyDecoding, ParsedLoreMessage } from "./types";
 
@@ -188,7 +188,7 @@ export async function parseLoreMessage(rawBytes: Uint8Array, options: ParseOptio
 export async function parseThreadMessage(bytes: Uint8Array, fallbackMessageId?: string): Promise<ParsedLoreMessage> {
   return parseLoreMessage(bytes, {
     fallbackMessageId,
-    bodyLimit: MAX_THREAD_BODY_CHARS,
+    bodyLimit: MAX_MESSAGE_BODY_CHARS,
     includeRaw: false
   });
 }

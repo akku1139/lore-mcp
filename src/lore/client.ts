@@ -13,9 +13,9 @@ import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-
 import type { ParsedLoreMessage, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
 import { iterateMboxStream } from "./mbox-stream";
-import { assembleThreadPage, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
+import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
 import { recordOf, type ThreadRecord } from "./records";
-import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_THREAD_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
+import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
 import { parseLoreMessage } from "./email";
 
 /** Upper bound on bytes read from one Atom search response. Entries beyond the page are never read. */
@@ -222,8 +222,9 @@ export async function loadThreadPage(messageIdInput: string, request: ThreadRequ
     done();
   }
   const parsed: ParsedLoreMessage[] = [];
+  const parseChars = parseBodyChars(request);
   for (const message of kept) {
-    parsed.push(await parseMessageBytes(message.index, message.bytes, MAX_THREAD_BODY_CHARS));
+    parsed.push(await parseMessageBytes(message.index, message.bytes, parseChars));
   }
   return assembleThreadPage(messageId, total, window, parsed, request);
 }

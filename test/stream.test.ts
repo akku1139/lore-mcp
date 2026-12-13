@@ -80,3 +80,41 @@ describe("streaming guard", () => {
     await expect(consume()).rejects.toMatchObject({ kind: "response_too_large" });
   });
 });
+
+describe("one message with a very long unwrapped line", () => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const line = "A".repeat(512 * 1024);
+  const chunk = `Message-ID: <long@example.com>\n\n${line}\n`;
+  const raw = encoder.encode(`From mboxrd@z Thu Jan  1 00:00:00 1970\n${chunk}`);
+
+  it("is reassembled correctly at every chunk size", () => {
+    for (const size of [1_024, 64 * 1024, raw.byteLength]) {
+      const got = scanInChunks(raw, size);
+      expect(got, `chunk ${size}`).toHaveLength(1);
+      expect(decoder.decode(got[0]!)).toBe(chunk);
+    }
+  });
+
+  it("stops mid-line as soon as the message passes its own byte limit", () => {
+    // The line never ends, so a limit that waits for the next separator or for the end of the
+    // stream would let the whole message pile up first.
+    const scanner = new MboxScanner({ maxMessageBytes: 4_096 });
+    scanner.feed(encoder.encode("From mboxrd@z Thu Jan  1 00:00:00 1970\nMessage-ID: <big@example.com>\n\n"));
+    expect(() => scanner.feed(encoder.encode("x".repeat(5_000)))).toThrow(/one message exceeds 4096 bytes/);
+  });
+
+  it("reports that failure as response_too_large through the iterator", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("From mboxrd@z Thu Jan  1 00:00:00 1970\nMessage-ID: <big@example.com>\n\n"));
+        controller.enqueue(encoder.encode("x".repeat(5_000)));
+        controller.close();
+      }
+    });
+    const consume = async () => {
+      for await (const _ of iterateMboxStream(stream, 64 * 1024 * 1024, { maxMessageBytes: 4_096 })) void _;
+    };
+    await expect(consume()).rejects.toMatchObject({ kind: "response_too_large" });
+  });
+});
