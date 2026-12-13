@@ -13,13 +13,13 @@ import {
 } from "./http";
 import { buildSearchQuery, type SearchFilters } from "./query";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
-import { firstMessageId } from "./email";
+import { firstMessageId, firstSubject } from "./email";
 import { isRelayCopy, messageIdKey } from "./identity";
 import type { ParsedLoreMessage, LoreSearchItem, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
 import { iterateMboxStream } from "./mbox-stream";
-import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
-import { recordOf, type ThreadRecord } from "./records";
+import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest, type ThreadWindow } from "./thread";
+import { normalizeMid, parseSubject, recordOf, type ThreadRecord } from "./records";
 import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
 import { parseLoreMessage, recoverHeaderFields } from "./email";
 
@@ -343,19 +343,35 @@ async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: nu
  * One page of a thread. Streams the mbox and keeps only the messages of the requested page, so the
  * whole thread is never held in memory.
  */
-export async function loadThreadPage(messageIdInput: string, request: ThreadRequest): Promise<ThreadPage> {
-  const messageId = normalizeMessageId(messageIdInput);
-  const window = threadWindow(messageId, request);
+/**
+ * One pass over the thread lore roots at `messageId`: how many distinct messages it holds, and the
+ * raw bytes of the requested window.
+ */
+async function readThreadPass(
+  messageId: string,
+  window: ThreadWindow
+): Promise<{ total: number; kept: Array<{ index: number; bytes: Uint8Array }>; cover: string | null }> {
   const { stream, done } = await fetchThreadStream(messageId);
   const kept: Array<{ index: number; bytes: Uint8Array }> = [];
   const seen = new Set<string>();
   let total = 0;
   let keptBytes = 0;
+  let cover: string | null = null;
   try {
     for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
       const key = dedupeKey(message.bytes, message.index);
       if (seen.has(key)) continue;
       seen.add(key);
+      // The subject comes out of the header block, so the cover letter is found without parsing
+      // every body: a thread rooted at a reply can be narrower than the one rooted at its cover.
+      if (cover === null) {
+        const subject = firstSubject(message.bytes);
+        const info = subject === null ? null : parseSubject(subject);
+        if (info?.isPatch && info.index === 0) {
+          const id = normalizeMid(firstMessageId(message.bytes));
+          if (id && id !== messageId) cover = id;
+        }
+      }
       // Indices count distinct messages, so a page and a cursor never refer to a duplicate copy.
       const index = total;
       total += 1;
@@ -373,20 +389,44 @@ export async function loadThreadPage(messageIdInput: string, request: ThreadRequ
   } finally {
     done();
   }
-  const parsed: ParsedLoreMessage[] = [];
+  return { total, kept, cover };
+}
+
+/**
+ * lore roots a thread at the message you name, and a thread that is missing a parent (a reply to a
+ * mail the archive never received) is not reachable from every root: asking for one of its patches
+ * returned five messages where the cover letter returns six, with a withdrawal among the missing
+ * ones. Series, status and summary therefore read the thread from the earliest cover letter they can
+ * see, and keep whichever view holds more messages.
+ */
+async function widestThreadRoot(
+  messageId: string,
+  pass: { total: number; kept: Array<{ index: number; bytes: Uint8Array }>; cover: string | null },
+  window: ThreadWindow
+): Promise<{ total: number; kept: Array<{ index: number; bytes: Uint8Array }> }> {
+  if (pass.cover === null) return pass;
+  const wider = await readThreadPass(pass.cover, window);
+  return wider.total > pass.total ? wider : pass;
+}
+
+export async function loadThreadPage(messageIdInput: string, request: ThreadRequest): Promise<ThreadPage> {
+  const messageId = normalizeMessageId(messageIdInput);
+  const window = threadWindow(messageId, request);
   const parseChars = parseBodyChars(request);
-  for (const message of kept) {
+  const first = await readThreadPass(messageId, window);
+  const chosen = await widestThreadRoot(messageId, first, window);
+  const parsed: ParsedLoreMessage[] = [];
+  for (const message of chosen.kept) {
     parsed.push(await parseMessageBytes(message.index, message.bytes, parseChars));
   }
-  return assembleThreadPage(messageId, total, window, parsed, request);
+  return assembleThreadPage(messageId, chosen.total, window, parsed, request);
 }
 
 /**
  * Every message of a thread as records, for series / status / summary. Bodies are kept up to
  * MAX_MESSAGE_BODY_CHARS each, and messages are parsed one at a time while streaming.
  */
-export async function loadThreadRecords(messageIdInput: string): Promise<{ messageId: string; records: ThreadRecord[] }> {
-  const messageId = normalizeMessageId(messageIdInput);
+async function readThreadRecords(messageId: string): Promise<ThreadRecord[]> {
   const { stream, done } = await fetchThreadStream(messageId);
   const records: ThreadRecord[] = [];
   const seen = new Set<string>();
@@ -403,5 +443,16 @@ export async function loadThreadRecords(messageIdInput: string): Promise<{ messa
   } finally {
     done();
   }
-  return { messageId, records };
+  return records;
+}
+
+export async function loadThreadRecords(messageIdInput: string): Promise<{ messageId: string; records: ThreadRecord[] }> {
+  const messageId = normalizeMessageId(messageIdInput);
+  const first = await readThreadRecords(messageId);
+  // See widestThreadRoot(): lore's view of a thread can miss messages when it is rooted at a reply
+  // whose parent was never archived. Read from the cover letter too and keep the fuller view.
+  const cover = first.find((r) => r.subject_info.isPatch && r.subject_info.index === 0 && r.message_id && r.message_id !== messageId);
+  if (!cover?.message_id) return { messageId, records: first };
+  const wider = await readThreadRecords(cover.message_id);
+  return { messageId, records: wider.length > first.length ? wider : first };
 }

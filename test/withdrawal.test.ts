@@ -1,10 +1,11 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { recordOf } from "../src/lore/records";
 import { buildSeries } from "../src/lore/series";
 import { patchStatusesOf } from "../src/lore/status";
 import { summarizeThread } from "../src/lore/summary";
 import type { ParsedLoreMessage } from "../src/lore/types";
-import { threadFixture } from "./fixtures";
+import { fixture, threadFixture } from "./fixtures";
+import { loadThreadPage, loadThreadRecords } from "../src/lore/client";
 
 /**
  * The uprobes/x86 ENDBR series (lore.kernel.org), whose withdrawal mail was not read as a
@@ -223,5 +224,31 @@ describe("telling a withdrawal from a question about withdrawing", () => {
     const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
     const report = patchStatusesOf(records, buildSeries(records, P1));
     expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "posted"]);
+  });
+});
+
+describe("a thread view that depends on where lore roots it", () => {
+  it("reads the wider view from the cover letter", async () => {
+    // lore roots the thread at the message you name. This thread is missing a parent, so asking for
+    // patch 1 returns eight archived copies (five messages) while the cover letter returns nine
+    // (six) - the withdrawal is not in the patch-rooted view at all.
+    const coverRooted = fixture("uprobe-endbr-withdrawn.mbox.gz");
+    const patchRooted = fixture("uprobe-endbr-patch-rooted.mbox.gz");
+    const patchUrl = encodeURIComponent(P1);
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const body = String(input).includes(patchUrl) ? patchRooted : coverRooted;
+      return new Response(body.slice().buffer as ArrayBuffer, { status: 200, headers: { "content-type": "application/gzip" } });
+    }));
+
+    const { records } = await loadThreadRecords(P1);
+    expect(records).toHaveLength(6);
+    expect(records.map((r) => r.message_id)).toContain(WITHDRAWAL);
+
+    const page = await loadThreadPage(P1, {
+      bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 50
+    });
+    expect(page.total_count).toBe(6);
+    expect(page.messages.map((m) => m.message_id)).toContain(`<${WITHDRAWAL}>`);
+    vi.unstubAllGlobals();
   });
 });

@@ -128,6 +128,15 @@ export function firstMessageId(bytes: Uint8Array): string | null {
   return /^message-id:[ \t]*([^\r\n]+)/im.exec(headerText)?.[1]?.trim() ?? null;
 }
 
+/** The Subject header, read from the header block without parsing the message. */
+export function firstSubject(bytes: Uint8Array): string | null {
+  const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, RECOVERY_HEADER_BYTES));
+  const end = head.search(/\r?\n\r?\n/);
+  const headerText = end >= 0 ? head.slice(0, end) : head;
+  const match = /^subject:[ \t]*([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(headerText);
+  return match ? match[1]!.replace(/\r?\n[ \t]+/g, " ").trim() : null;
+}
+
 export interface RecoveredHeaders {
   message_id: string | null;
   subject: string | null;

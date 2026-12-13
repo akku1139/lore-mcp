@@ -143,6 +143,9 @@ export function createServer(): McpServer {
       description:
         "Fetch one page of a thread from lore.kernel.org, in archive order. The mbox is streamed, so large threads work. " +
         "A message archived once per mailing list it reached is returned once (counts and cursors are per distinct message). " +
+        "lore roots a thread at the message you name, and that view can be narrower than the thread itself (a reply whose " +
+        "parent was never archived is only reachable from some roots), so the thread is re-read from its cover letter when " +
+        "one is visible and the wider view is returned. " +
         "Defaults are low-context: body_mode=\"preview\", quoted replies and diffs omitted. " +
         "body_mode=\"headers\" for structure only, body_mode=\"full\" for complete bodies. " +
         "To continue, call again with the same message_id and cursor set to next_cursor. " +
@@ -235,7 +238,9 @@ export function createServer(): McpServer {
     "lore_get_thread_summary",
     {
       description:
-        "Summarise a thread without its full text. message_count counts distinct messages (one mail archived by two lists counts once). " +
+        "Summarise a thread without its full text. message_count counts distinct messages (one mail archived by two lists counts once); " +
+        "the thread is read from its cover letter, because lore's view of a thread rooted at a reply can miss replies whose parent " +
+        "was never archived. " +
         "first_post / last_message are the earliest and latest by Date header; archive_first / archive_last are lore's archive order, " +
         "and timeline lists every message in that same archive order (index is the position in it). " +
         "Participants and the from fields name the author: when a relay reposted the mail, X-Original-From is used instead of the relay. " +

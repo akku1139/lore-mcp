@@ -34,6 +34,13 @@ withdrawn = get(f"{LORE}/all/{urllib.parse.quote(withdrawn_mid, safe='')}/t.mbox
 open(os.path.join(DEST, "uprobe-endbr-withdrawn.mbox.gz"), "wb").write(withdrawn)
 print("uprobe-endbr-withdrawn.mbox.gz", len(withdrawn))
 
+# The same thread rooted at patch 1 instead of the cover letter: lore's view is narrower (the
+# withdrawal is missing), which is what the tools have to work around.
+patch_rooted_mid = "20261213-uprobe-endbr-v1-1-fc7927b91c41@s.mail.nagoya-u.ac.jp"
+patch_rooted = get(f"{LORE}/all/{urllib.parse.quote(patch_rooted_mid, safe='')}/t.mbox.gz", "application/gzip")
+open(os.path.join(DEST, "uprobe-endbr-patch-rooted.mbox.gz"), "wb").write(patch_rooted)
+print("uprobe-endbr-patch-rooted.mbox.gz", len(patch_rooted))
+
 raw_mid = "2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com"
 raw_path = f"{LORE}/all/{urllib.parse.quote(raw_mid, safe='')}/raw"
 for name, path, accept in [
