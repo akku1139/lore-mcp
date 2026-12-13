@@ -19,9 +19,10 @@ export interface LoreSearchResult {
   offset: number;
   limit: number;
   /**
-   * What lore's OpenSearch totalResults reports for the query, when the feed carries it. It counts
-   * lore's entries, so a mail archived by two lists counts twice here while `count` (and the items)
-   * hold it once.
+   * What the feed's OpenSearch totalResults reports for the query. lore's search Atom normally carries
+   * no total at all (both real fixtures of it have none), so this is null in practice; it is filled
+   * when a feed does declare one. It would count lore's entries, so a mail archived by two lists would
+   * count twice here while `count` (and the items) hold it once.
    */
   total: number | null;
   count: number;

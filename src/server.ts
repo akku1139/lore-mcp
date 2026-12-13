@@ -82,8 +82,8 @@ export function createServer(): McpServer {
         "only exists as a relay posting (its email is the relay's address, not the author's). A call returns up to limit distinct " +
         "messages: it reads past the page as needed, and next_offset points at the first message the next call should read, so a " +
         "copy that sits next to the one kept is not returned again. " +
-        "total is lore's own totalResults for the query (it counts archived entries, so a mail held by two lists counts " +
-        "twice, while count and the items hold it once; null when the feed carries no total). " +
+        "total is the feed's OpenSearch totalResults: lore's search Atom normally carries none, so it is null in " +
+        "practice and count is the number to use. " +
         "Use has_more / next_offset to page. group_by_subject adds `groups`: hits bucketed by normalized subject " +
         "(patch tags and Re: folded). That is approximate by nature - lore's Atom feed has no thread id, so two " +
         "threads with the same subject land in one group and a reply with a changed subject is not joined.",
