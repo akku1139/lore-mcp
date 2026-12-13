@@ -50,6 +50,11 @@ export interface ParsedLoreMessage {
   body_decoding: BodyDecoding;
   body_undecodable: boolean;
   body_note: string | null;
+  /**
+   * Present only when the MIME parser rejected the message. The fields above are then filled from a
+   * header scan (see recoverHeaderFields) so the message keeps its identity in a thread.
+   */
+  parse_error?: string;
   body: string;
   body_truncated: boolean;
   attachments: Array<{

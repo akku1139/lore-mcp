@@ -5,6 +5,7 @@ import {
   checkedResponseBytes,
   fetchLoreResponse,
   formatUpstreamReport,
+  guardedStream,
   readPreview,
   readStreamWithLimit
 } from "./http";
@@ -16,7 +17,7 @@ import { iterateMboxStream } from "./mbox-stream";
 import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
 import { recordOf, type ThreadRecord } from "./records";
 import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
-import { parseLoreMessage } from "./email";
+import { parseLoreMessage, recoverHeaderFields } from "./email";
 
 /** Upper bound on bytes read from one Atom search response. Entries beyond the page are never read. */
 export const MAX_ATOM_STREAM_BYTES = 32 * 1024 * 1024;
@@ -132,7 +133,9 @@ export async function fetchRawMessage(messageIdInput: string): Promise<{
   const url = loreMessageUrl(messageId, "raw");
   const upstream = await fetchLoreResponse(url, "message/rfc822, text/plain;q=0.9, */*;q=0.1");
   try {
-    const bytes = await checkedResponseBytes(upstream.response, MAX_RAW_BYTES, "lore message", url.toString(), upstream.elapsedMs);
+    const bytes = await checkedResponseBytes(
+      upstream.response, MAX_RAW_BYTES, "lore message", url.toString(), upstream.elapsedMs, upstream.signal
+    );
     return { messageId, bytes };
   } finally {
     upstream.cleanup();
@@ -167,20 +170,34 @@ async function fetchThreadStream(messageId: string): Promise<{ stream: ReadableS
     const decompressed = boundedCompressed.pipeThrough(
       new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>
     );
-    return { stream: decompressed, done: upstream.cleanup };
+    // The mbox is read long after this function returns, so map read failures (timeout, truncated
+    // body) to classified errors here instead of letting them reach the tool layer as internal.
+    return {
+      stream: guardedStream(decompressed, "lore thread", {
+        requestUrl: url.toString(),
+        elapsedMs: upstream.elapsedMs,
+        signal: upstream.signal
+      }),
+      done: upstream.cleanup
+    };
   } catch (error) {
     upstream.cleanup();
     throw error;
   }
 }
 
-function unparsedMessage(index: number, reason: string): ParsedLoreMessage {
+function unparsedMessage(index: number, reason: string, bytes: Uint8Array): ParsedLoreMessage {
+  // Keep the message identifiable even though the MIME parser rejected it: the Message-ID is what
+  // lets the rest of the tool (thread paging, series, status, summary) refer to it at all.
+  const recovered = recoverHeaderFields(bytes);
   return {
-    message_id: null, subject: null, from: null, sender: null, to: [], cc: [], date: null,
-    in_reply_to: null, references: null, mailing_list: null, headers: [],
+    message_id: recovered.message_id, subject: recovered.subject, from: null, sender: null, to: [], cc: [],
+    date: recovered.date,
+    in_reply_to: recovered.in_reply_to, references: null, mailing_list: null, headers: [],
     content_type: null, transfer_encoding: null, charset: null,
     body_decoding: "undecodable", body_undecodable: true,
-    body_note: `Message ${index} could not be parsed: ${reason}`,
+    body_note: `Message ${index} could not be parsed (${reason}); headers were recovered from the raw bytes.`,
+    parse_error: reason,
     body: "", body_truncated: false, attachments: []
   };
 }
@@ -189,7 +206,7 @@ async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: nu
   try {
     return await parseLoreMessage(bytes, { bodyLimit, includeRaw: false });
   } catch (error) {
-    return unparsedMessage(index, error instanceof Error ? error.message : "unknown error");
+    return unparsedMessage(index, error instanceof Error ? error.message : "unknown error", bytes);
   }
 }
 

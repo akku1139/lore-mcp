@@ -1,4 +1,4 @@
-import { isDiffStart } from "./diff";
+import { diffMask } from "./diff";
 import { MAX_MESSAGE_BODY_CHARS } from "./limits";
 import type { BodyDecoding, ParsedLoreMessage } from "./types";
 import { LoreError } from "./types";
@@ -42,6 +42,8 @@ export interface ThreadMessageView {
   charset: string | null;
   body_decoding: BodyDecoding;
   body_undecodable: boolean;
+  /** Why the body is missing or was decoded heuristically, when there is something to say. */
+  body_note: string | null;
   body: string | null;
   body_chars: number;
   body_truncated: boolean;
@@ -129,17 +131,35 @@ export function stripQuoted(body: string): { text: string; removed: number } {
 }
 
 /**
- * Replace everything from the start of the first diff onward with a short marker. "Start" is
- * isDiffStart(), the same rule the status scan uses, so a diff without a `diff --git` header is
- * omitted here too instead of being shipped when include_diff=false.
+ * Drop the diff lines and keep everything else. Each contiguous diff block becomes one marker, so
+ * prose written after a diff (a reviewer's remark under the patch, a trailer block) survives; the
+ * previous version cut the body at the first diff line and lost the rest of the message.
+ *
+ * Which lines are a diff is diffMask(), the same rule the status scan uses, so a diff without a
+ * `diff --git` header is omitted here too instead of being shipped when include_diff=false.
  */
 export function stripDiff(body: string): { text: string; removed: number } {
   const lines = body.split("\n");
-  const start = lines.findIndex((_line, index) => isDiffStart(lines, index));
-  if (start === -1) return { text: body, removed: 0 };
-  const removed = lines.length - start;
-  const kept = lines.slice(0, start).join("\n").trimEnd();
-  return { text: `${kept}\n[diff omitted: ${removed} lines; set include_diff=true to see it]`, removed };
+  const mask = diffMask(lines);
+  if (!mask.some(Boolean)) return { text: body, removed: 0 };
+
+  const kept: string[] = [];
+  let removed = 0;
+  let index = 0;
+  while (index < lines.length) {
+    if (!mask[index]) {
+      kept.push(lines[index]!);
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (end < lines.length && mask[end]) end += 1;
+    const count = end - index;
+    removed += count;
+    kept.push(`[diff omitted: ${count} lines; set include_diff=true to see it]`);
+    index = end;
+  }
+  return { text: kept.join("\n"), removed };
 }
 
 function viewOf(index: number, message: ParsedLoreMessage): ThreadMessageView {
@@ -160,13 +180,17 @@ function viewOf(index: number, message: ParsedLoreMessage): ThreadMessageView {
     charset: message.charset,
     body_decoding: message.body_decoding,
     body_undecodable: message.body_undecodable,
+    body_note: message.body_note,
     body: null,
     body_chars: 0,
     body_truncated: false,
     body_omitted_reason: null,
     quoted_lines_omitted: 0,
     diff_lines_omitted: 0,
-    original_body_available: message.message_id !== null
+    original_body_available: message.message_id !== null,
+    // A MIME parse failure has to be visible: it is not the same as a body that merely could not be
+    // decoded, and the reason (nesting depth, part count, ...) is the only diagnostic the caller gets.
+    ...(message.parse_error ? { parse_error: message.parse_error } : {})
   };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffMask, recordOf, type ThreadRecord } from "../src/lore/records";
+import { diffMask, isDiffLine, recordOf, type ThreadRecord } from "../src/lore/records";
 import { isDiffStart } from "../src/lore/diff";
 import { buildThreadPage, stripDiff } from "../src/lore/thread";
 import { patchStatusResult } from "../src/lore/analysis";
@@ -55,16 +55,57 @@ describe("stripDiff uses the same start rule as the status scan", () => {
     expect(stripped.text).not.toContain("+++ b/foo.c");
   });
 
-  it("starts where diffMask() starts, for every shape of diff", () => {
+  it("removes exactly the lines diffMask() marks, for every shape of diff", () => {
     for (const body of [
       "text\ndiff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n",
       "text\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
       "text\n@@ -1 +1 @@\n-a\n+b\n"
     ]) {
       const lines = body.split("\n");
-      const start = lines.findIndex((_line, index) => isDiffStart(lines, index));
-      expect(start).toBe(diffMask(lines).indexOf(true));
-      expect(stripDiff(body).removed).toBe(lines.length - start);
+      const mask = diffMask(lines);
+      expect(lines.findIndex((_line, index) => isDiffStart(lines, index))).toBe(mask.indexOf(true));
+      expect(stripDiff(body).removed).toBe(mask.filter(Boolean).length);
+    }
+  });
+
+  it("keeps the prose that follows a diff instead of dropping the rest of the message", () => {
+    const body = [
+      "Here is a change.",
+      "diff --git a/foo.c b/foo.c",
+      "@@ -1,2 +1,2 @@",
+      " context",
+      "-old",
+      "+new",
+      "",
+      "Please also update the docs.",
+      "Signed-off-by: Dev <dev@x>",
+      ""
+    ].join("\n");
+    const stripped = stripDiff(body);
+    expect(stripped.text).toContain("Here is a change.");
+    expect(stripped.text).toContain("[diff omitted: 5 lines;");
+    expect(stripped.text).toContain("Please also update the docs.");
+    expect(stripped.text).toContain("Signed-off-by: Dev <dev@x>");
+    expect(stripped.text).not.toContain("+new");
+    expect(stripped.removed).toBe(5);
+  });
+
+  it("does not treat prose starting with @@ as a diff", () => {
+    for (const body of [
+      "@@ special syntax marks a placeholder in this template.\nMore explanation follows.\n",
+      "We use @@ inline here.\nNothing else.\n"
+    ]) {
+      expect(diffMask(body.split("\n")).some(Boolean)).toBe(false);
+      expect(stripDiff(body)).toEqual({ text: body, removed: 0 });
+    }
+  });
+
+  it("still accepts a real hunk header, with and without counts", () => {
+    for (const header of ["@@ -1 +1 @@", "@@ -12,7 +12,9 @@ static int foo(void)", "@@ -0,0 +1,3 @@ dhcp reply"]) {
+      expect(diffMask(["@@ -1 +1 @@ context".replace("@@ -1 +1 @@", header)])).toEqual([true]);
+    }
+    for (const header of ["@@ special syntax", "@@ TODO @@", "@@-1 +1@@"]) {
+      expect(diffMask([header])).toEqual([false]);
     }
   });
 
@@ -86,5 +127,14 @@ describe("stripDiff uses the same start rule as the status scan", () => {
     expect(omitted.messages[0]!.diff_lines_omitted).toBeGreaterThan(0);
     const shown = buildThreadPage("p@x", [parsed], { ...base, includeDiff: true });
     expect(shown.messages[0]!.body).toContain("+++ b/foo.c");
+  });
+});
+
+describe("prose starting with @@ is not a diff anywhere", () => {
+  it("does not hide a verdict written on such a line", () => {
+    const body = "@@ special syntax marks a placeholder here.\n\nGood point, but please fix the locking.";
+    expect(isDiffLine("@@ special syntax marks a placeholder here.", false)).toBe(false);
+    expect(isDiffLine("@@ -1,3 +1,4 @@", false)).toBe(true);
+    expect(state(body)).toBe("changes_requested");
   });
 });

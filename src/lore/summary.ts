@@ -69,19 +69,40 @@ function who(r: ThreadRecord): string {
  * The patch a message is about: the patch it replies to, or the only patch with the same subject.
  * Returns null when the match is missing or ambiguous.
  */
-function patchOwnerOf(r: ThreadRecord, statuses: PatchStatus[]): PatchStatus | null {
+function patchOwnerOf(r: ThreadRecord, index: PatchIndex): PatchStatus | null {
   if (r.in_reply_to) {
-    const direct = statuses.find((p) => p.message_id === r.in_reply_to);
+    const direct = index.byMessageId.get(r.in_reply_to);
     if (direct) return direct;
   }
   const clean = r.subject_info.clean.toLowerCase();
   if (!clean) return null;
   const tag = r.subject_info.versionTag;
-  const same = statuses.filter((p) => {
-    if (tag !== null && p.version !== null && tag !== p.version) return false;
-    return (p.subject ? parseSubject(p.subject).clean.toLowerCase() : "") === clean;
-  });
+  const same = (index.byCleanSubject.get(clean) ?? [])
+    .filter((p) => tag === null || p.version === null || tag === p.version);
   return same.length === 1 ? same[0]! : null;
+}
+
+interface PatchIndex {
+  byMessageId: Map<string, PatchStatus>;
+  byCleanSubject: Map<string, PatchStatus[]>;
+}
+
+/**
+ * Look patches up instead of scanning them once per record: a thread whose summary is requested can
+ * hold hundreds of patches, and `statuses.find(...)` / `statuses.filter(...)` per message is O(N*P).
+ * parseSubject() also runs once per patch here instead of once per record.
+ */
+function indexPatches(statuses: PatchStatus[]): PatchIndex {
+  const byMessageId = new Map<string, PatchStatus>();
+  const byCleanSubject = new Map<string, PatchStatus[]>();
+  for (const patch of statuses) {
+    if (patch.message_id) byMessageId.set(patch.message_id, patch);
+    const clean = patch.subject ? parseSubject(patch.subject).clean.toLowerCase() : "";
+    const list = byCleanSubject.get(clean);
+    if (list) list.push(patch);
+    else byCleanSubject.set(clean, [patch]);
+  }
+  return { byMessageId, byCleanSubject };
 }
 
 /** The same decision from the same message is one decision, even when that mail is archived twice. */
@@ -180,10 +201,20 @@ export function summarizeThread(
   // unknown rather than guessed.
   const openQuestions: ThreadSummary["open_questions"] = [];
   const answeredQuestions: ThreadSummary["answered_questions"] = [];
+  // Replies indexed by the message they answer. Scanning every record per question made a thread
+  // full of questions O(N²); each parent's reply list is visited at most once below.
+  const repliesByParent = new Map<string, ThreadRecord[]>();
+  for (const r of records) {
+    if (!r.in_reply_to) continue;
+    const list = repliesByParent.get(r.in_reply_to);
+    if (list) list.push(r);
+    else repliesByParent.set(r.in_reply_to, [r]);
+  }
+  const patchIndex = indexPatches(statuses);
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null || r.subject_info.isForward) continue;
-    const later = records.filter((s) => s.index > r.index && s.from_email !== r.from_email);
-    const answer = later.find((s) => s.in_reply_to === r.message_id);
+    const answer = (repliesByParent.get(r.message_id) ?? [])
+      .find((s) => s.index > r.index && s.from_email !== r.from_email);
     if (answer) {
       for (const question of r.questions) {
         answeredQuestions.push({
@@ -199,7 +230,7 @@ export function summarizeThread(
       continue;
     }
 
-    const owner = patchOwnerOf(r, statuses);
+    const owner = patchOwnerOf(r, patchIndex);
     let state: "open" | "possibly_answered" | "unknown";
     let evidence: string | null = null;
     if (!owner) {

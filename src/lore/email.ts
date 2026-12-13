@@ -91,6 +91,42 @@ function charsetOf(contentType: string | null): string | null {
   return match ? match[1]!.toLowerCase() : null;
 }
 
+/** How much of a message is read when the MIME parser rejected it. */
+const RECOVERY_HEADER_BYTES = 64 * 1024;
+
+export interface RecoveredHeaders {
+  message_id: string | null;
+  subject: string | null;
+  in_reply_to: string | null;
+  date: string | null;
+}
+
+/**
+ * Best-effort headers from bytes the MIME parser rejected. A message that cannot be parsed still has
+ * to be identifiable: without its Message-ID it drops out of the thread, of series / status and of
+ * the summary, so the failure looks like a missing message instead of a broken one.
+ *
+ * Only the header block (up to the first empty line, capped) is read, and only the fields needed to
+ * place the message in a thread. Values are unfolded; no decoding of encoded words is attempted.
+ */
+export function recoverHeaderFields(bytes: Uint8Array): RecoveredHeaders {
+  const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, RECOVERY_HEADER_BYTES));
+  const end = head.search(/\r?\n\r?\n/);
+  const headerText = end >= 0 ? head.slice(0, end) : head;
+  const value = (name: string): string | null => {
+    const match = new RegExp(`^${name}:[ \\t]*([^\\r\\n]*(?:\\r?\\n[ \\t][^\\r\\n]*)*)`, "im").exec(headerText);
+    if (!match) return null;
+    const unfolded = match[1]!.replace(/\r?\n[ \t]+/g, " ").trim();
+    return unfolded === "" ? null : unfolded;
+  };
+  return {
+    message_id: value("message-id"),
+    subject: value("subject"),
+    in_reply_to: value("in-reply-to"),
+    date: value("date")
+  };
+}
+
 export interface ParseOptions {
   fallbackMessageId?: string | undefined;
   bodyLimit?: number;

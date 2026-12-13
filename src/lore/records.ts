@@ -1,5 +1,8 @@
 import type { ParsedLoreMessage } from "./types";
-import { isDiffStart } from "./diff";
+import { diffMask, isHunkHeader } from "./diff";
+
+// Re-exported for callers that ask the status scan which lines are a diff.
+export { diffMask };
 
 /** Strip angle brackets and whitespace from a Message-ID. */
 /**
@@ -148,45 +151,13 @@ export const CONTENT_RE = /\b(v\d+|lock\w*|bug|driver|leak|race|null|typo|crash|
 
 export const MAIL_FORMAT_RE = /\b(e-?mail|mailer|mail (client|program|setup|software|tool)|quot(e|ing)|top-?post(ing)?|html (email|mail)|send-?email|mua|line[- ]wrap\w*|mime|plain text)\b/i;
 
-/** Lines that are part of a diff or a code block, never prose. */
 /**
- * Which lines sit inside a diff block. A block starts at "diff --git", at a hunk header "@@", or at a
- * "--- " line followed by "+++ " (a unified diff without git headers). Inside a block every line is part of
- * the diff: a context line is a single space (" "), so it does not end the block. A truly empty line ends it,
- * and so does any line that is not a diff line (prose after the diff).
+ * A line of a diff block, or a diff start anywhere. The hunk header is validated the same way as in
+ * isDiffStart(), so prose that happens to begin with "@@ " is not mistaken for a diff line and its
+ * verdict is not skipped.
  */
-export function diffMask(lines: string[]): boolean[] {
-  const mask: boolean[] = [];
-  let inBlock = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (!inBlock) {
-      if (isDiffStart(lines, i)) {
-        inBlock = true;
-        mask.push(true);
-      } else {
-        mask.push(false);
-      }
-      continue;
-    }
-    if (line === "") {
-      inBlock = false;
-      mask.push(false);
-      continue;
-    }
-    if (/^( |\+|-|\\|@@ |diff |index |new file mode|deleted file mode|old mode|new mode|similarity index|rename (from|to) )/.test(line)) {
-      mask.push(true);
-      continue;
-    }
-    inBlock = false;
-    mask.push(false);
-  }
-  return mask;
-}
-
-/** A line of a diff block, or a hunk header anywhere. */
 export function isDiffLine(line: string, inBlock: boolean): boolean {
-  return inBlock || /^@@ /.test(line) || /^diff --git /.test(line);
+  return inBlock || isHunkHeader(line) || line.startsWith("diff --git ");
 }
 
 function hitsOf(lines: string[]): VerdictHit[] {

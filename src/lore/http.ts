@@ -11,6 +11,8 @@ export interface LoreResponse {
   cleanup: () => void;
   /** Milliseconds from request start until response headers arrived. */
   elapsedMs: number;
+  /** Aborted by our own REQUEST_TIMEOUT_MS budget, which also covers reading the body. */
+  signal: AbortSignal;
 }
 
 export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreResponse> {
@@ -27,7 +29,12 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
       signal: controller.signal,
       redirect: "follow"
     });
-    return { response, cleanup: () => clearTimeout(timeout), elapsedMs: Date.now() - started };
+    return {
+      response,
+      cleanup: () => clearTimeout(timeout),
+      elapsedMs: Date.now() - started,
+      signal: controller.signal
+    };
   } catch (error) {
     clearTimeout(timeout);
     const elapsedMs = Date.now() - started;
@@ -47,6 +54,43 @@ export async function fetchLoreResponse(url: URL, accept: string): Promise<LoreR
       { cause: error, kind: timedOut ? "timeout" : "network" }
     );
   }
+}
+
+/**
+ * The request budget covers the whole exchange, not just the headers: aborts and broken streams
+ * during a body read used to escape as internal errors, which told the LLM not to retry a request
+ * that timed out and would very likely succeed on a second try.
+ */
+export function classifyReadError(
+  error: unknown,
+  context: { label: string; requestUrl: string; elapsedMs?: number | undefined; signal?: AbortSignal | undefined }
+): LoreError {
+  if (error instanceof LoreError) return error;
+  const cause = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  const timedOut = context.signal?.aborted ?? false;
+  const kind: LoreErrorKind = timedOut ? "timeout" : "network";
+  return new LoreError(
+    formatUpstreamReport({
+      kind,
+      label: timedOut
+        ? `${context.label} timed out while the response body was being read`
+        : `${context.label} failed while the response body was being read`,
+      requestUrl: context.requestUrl,
+      elapsedMs: context.elapsedMs,
+      networkError: cause,
+      hint: timedOut
+        ? `Response headers arrived, but the body did not finish within the ${REQUEST_TIMEOUT_MS} ms request budget. ` +
+          "The same request may succeed on a retry, or with a smaller page (limit / offset)."
+        : "The connection broke after response headers arrived (reset or truncated body). This is usually transient."
+    }),
+    { cause: error, kind }
+  );
+}
+
+export interface ReadContext {
+  requestUrl: string;
+  elapsedMs?: number | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 /** Read at most `maxBytes` of a body and cancel the rest. */
@@ -97,7 +141,8 @@ export async function readPreview(
 export async function readStreamWithLimit(
   stream: ReadableStream<Uint8Array> | null,
   maximumBytes: number,
-  label: string
+  label: string,
+  context?: ReadContext
 ): Promise<Uint8Array> {
   if (!stream) throw new LoreError(`${label}: response body is empty`, { kind: "upstream_unavailable" });
 
@@ -117,7 +162,7 @@ export async function readStreamWithLimit(
     }
   } catch (error) {
     try { await reader.cancel(error); } catch { /* best-effort cancellation */ }
-    throw error;
+    throw context ? classifyReadError(error, { label, requestUrl: context.requestUrl, elapsedMs: context.elapsedMs, signal: context.signal }) : error;
   } finally {
     reader.releaseLock();
   }
@@ -303,7 +348,8 @@ export async function checkedResponseBytes(
   maximumBytes: number,
   label: string,
   requestUrl: string,
-  elapsedMs?: number
+  elapsedMs?: number,
+  signal?: AbortSignal
 ): Promise<Uint8Array> {
   await assertUsableResponse(response, label, requestUrl, elapsedMs);
 
@@ -312,5 +358,34 @@ export async function checkedResponseBytes(
     try { await response.body?.cancel(); } catch { /* best-effort cancellation */ }
     throw new LoreError(`${label}: Content-Length exceeds ${maximumBytes} bytes`, { kind: "response_too_large" });
   }
-  return readStreamWithLimit(response.body, maximumBytes, label);
+  return readStreamWithLimit(response.body, maximumBytes, label, { requestUrl, elapsedMs, signal });
+}
+
+/**
+ * Re-throw failures of a stream the caller reads later (a decompressed mbox) as classified
+ * LoreErrors, so a timeout or a truncated body does not surface as an internal error.
+ */
+export function guardedStream(
+  stream: ReadableStream<Uint8Array>,
+  label: string,
+  context: ReadContext
+): ReadableStream<Uint8Array> {
+  const reader = stream.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (error) {
+        controller.error(classifyReadError(error, { label, requestUrl: context.requestUrl, elapsedMs: context.elapsedMs, signal: context.signal }));
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    }
+  });
 }
