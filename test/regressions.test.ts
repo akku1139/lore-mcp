@@ -79,10 +79,30 @@ describe("open questions are judged by the patch they concern", () => {
     expect(q[0]).toMatchObject({ state: "unknown", evidence_message_id: null });
   });
 
-  it("is closed by a direct reply from someone else", () => {
+  it("is closed by a direct reply from someone else, and reports who closed it", () => {
     const reply = msg("r@x", ["Jens", "j@x.org"], "Re: [PATCH 1/1] foo: fix bar", "Yes, I will look.", "q@x");
-    const q = summaryOf([patch, question("p@x"), reply]);
-    expect(q).toEqual([]);
+    const records = [patch, question("p@x"), reply].map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "p@x");
+    const summary = summarizeThread(records, series, "p@x", patchStatusesOf(records, series).patches);
+    expect(summary.open_questions).toEqual([]);
+    expect(summary.answered_questions).toHaveLength(1);
+    expect(summary.answered_questions[0]).toMatchObject({
+      message_id: "q@x",
+      from: "a@x.org",
+      question: "@Jens can you pick this up?",
+      answered_by_message_id: "r@x",
+      answered_by: "j@x.org"
+    });
+    expect(summary.answered_questions_truncated).toBe(false);
+  });
+
+  it("is not closed by the asker's own follow-up", () => {
+    const selfReply = msg("q2@x", ["Andreas", "a@x.org"], "Re: [PATCH 1/1] foo: fix bar", "Ping?", "q@x");
+    const records = [patch, question("p@x"), selfReply].map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "p@x");
+    const summary = summarizeThread(records, series, "p@x", patchStatusesOf(records, series).patches);
+    expect(summary.answered_questions).toEqual([]);
+    expect(summary.open_questions.map((q) => q.message_id)).toContain("q@x");
   });
 });
 

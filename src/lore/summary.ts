@@ -43,6 +43,21 @@ export interface ThreadSummary {
     evidence_message_id: string | null;
   }>;
   open_questions_truncated: boolean;
+  /**
+   * Questions that a later reply from someone else answered directly. They are not open, but they are
+   * still reported: a message the timeline calls a "question" should never leave the reader wondering
+   * why open_questions is empty.
+   */
+  answered_questions: Array<{
+    message_id: string | null;
+    from: string;
+    date: string | null;
+    question: string;
+    answered_by_message_id: string | null;
+    answered_by: string;
+    answered_date: string | null;
+  }>;
+  answered_questions_truncated: boolean;
   notes: string[];
 }
 
@@ -158,14 +173,31 @@ export function summarizeThread(
     }))
   ));
 
-  // A direct reply from someone else closes a question. Otherwise the question is judged by the patch
-  // it concerns: if that patch is applied, it is possibly answered (the applied notice is the evidence);
-  // if it is not, it is open; if no patch can be matched, the state is unknown rather than guessed.
+  // A direct reply from someone else closes a question; it is reported under answered_questions together
+  // with the reply that closed it, so nothing a reviewer said disappears from the summary. Otherwise the
+  // question is judged by the patch it concerns: if that patch is applied, it is possibly answered (the
+  // applied notice is the evidence); if it is not, it is open; if no patch can be matched, the state is
+  // unknown rather than guessed.
   const openQuestions: ThreadSummary["open_questions"] = [];
+  const answeredQuestions: ThreadSummary["answered_questions"] = [];
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null || r.subject_info.isForward) continue;
     const later = records.filter((s) => s.index > r.index && s.from_email !== r.from_email);
-    if (later.some((s) => s.in_reply_to === r.message_id)) continue;
+    const answer = later.find((s) => s.in_reply_to === r.message_id);
+    if (answer) {
+      for (const question of r.questions) {
+        answeredQuestions.push({
+          message_id: r.message_id,
+          from: who(r),
+          date: r.date,
+          question,
+          answered_by_message_id: answer.message_id,
+          answered_by: who(answer),
+          answered_date: answer.date
+        });
+      }
+      continue;
+    }
 
     const owner = patchOwnerOf(r, statuses);
     let state: "open" | "possibly_answered" | "unknown";
@@ -211,6 +243,8 @@ export function summarizeThread(
     decisions_truncated: decisionsAll.length > SUMMARY_LIMITS.decisions,
     open_questions: openQuestions.slice(0, SUMMARY_LIMITS.questions),
     open_questions_truncated: openQuestions.length > SUMMARY_LIMITS.questions,
+    answered_questions: answeredQuestions.slice(0, SUMMARY_LIMITS.questions),
+    answered_questions_truncated: answeredQuestions.length > SUMMARY_LIMITS.questions,
     notes
   };
 }

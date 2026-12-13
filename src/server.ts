@@ -234,7 +234,9 @@ export function createServer(): McpServer {
         "forward (a forwarded message, classified by what it relays), other (any other top-level message). Forwarded messages never " +
         "contribute decisions or questions. decisions lists the decisions with Message-IDs. open_questions gives each question a state: " +
         "open (its patch is not applied), possibly_answered (its patch is applied; evidence_message_id names the notice), or unknown " +
-        "(no patch can be matched). Lists are capped; *_truncated says when.",
+        "(no patch can be matched). A question that a later reply answers directly is not open: it is listed in " +
+        "answered_questions with answered_by_message_id, so a message the timeline calls a question is never " +
+        "silently absent from the summary. Lists are capped; *_truncated says when.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID of any message in the thread, or a lore URL")
       })
