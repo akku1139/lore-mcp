@@ -252,3 +252,102 @@ describe("a thread view that depends on where lore roots it", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("real mails that are not about withdrawing this submission", () => {
+  const load = async (name: string) => {
+    const records = (await threadFixture(name)).map((message, index) => recordOf(index, message));
+    const seen = new Set<string>();
+    return records.filter((r) => {
+      if (r.message_id === null) return true;
+      if (seen.has(r.message_id)) return false;
+      seen.add(r.message_id);
+      return true;
+    });
+  };
+
+  it("does not withdraw a U-Boot patch because its commit message mentions a withdrawn spec", async () => {
+    // Patch 2's body says "Version 1.0 of the Firmware Handoff specification is withdrawn"; the reply
+    // says "multiple withdrawn versions can coexist". Neither is about the patch.
+    const records = await load("u-boot-bloblist.mbox.gz");
+    const cover = records.find((r) => r.subject_info.isPatch && r.subject_info.index === 0)!.message_id!;
+    const series = buildSeries(records, cover);
+    const statuses = patchStatusesOf(records, series).patches;
+    expect(statuses.map((p) => p.state)).toEqual(["applied", "applied"]);
+    for (const patch of statuses) {
+      expect(patch.states).not.toContain("withdrawn");
+      expect(patch.evidence.every((e) => e.state !== "withdrawn")).toBe(true);
+    }
+    const summary = summarizeThread(records, series, cover, statuses);
+    expect(summary.decisions.map((d) => d.verdict)).not.toContain("withdrawn");
+  });
+
+  it("withdraws exactly the patch a Thunderbolt mail names", async () => {
+    // "I'll withdraw patch 1/2 and respin patch 2/2 (atlantic) as a standalone single-patch
+    // submission to netdev." - the number says which patch, and patch 2 is only respun.
+    const records = await load("thunderbolt-atlantic.mbox.gz");
+    const cover = records.find((r) => r.subject_info.isPatch && r.subject_info.index === 0)!.message_id!;
+    const series = buildSeries(records, cover);
+    const statuses = patchStatusesOf(records, series).patches;
+    const one = statuses.find((p) => p.index === 1)!;
+    const two = statuses.find((p) => p.index === 2)!;
+    expect(one.state).toBe("withdrawn");
+    expect(one.evidence).toContainEqual(expect.objectContaining({
+      state: "withdrawn",
+      attribution: "named_patch",
+      message_id: "3d1cc139-77a0-49aa-86c8-a723cd29b992@gmail.com"
+    }));
+    expect(two.state).toBe("posted");
+    expect(two.states).not.toContain("withdrawn");
+  });
+});
+
+describe("clause-level verdicts and series identity", () => {
+  const cover = mail(COVER, "[PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP", "Cover.\n");
+  const p1 = mail(P1, "[PATCH 1/2] uprobes/x86: Emulate ENDBR as NOP", "patch\n", { inReplyTo: COVER });
+  const p2 = mail(P2, "[PATCH 2/2] selftests/bpf: Add uprobe trigger benchmarks on ENDBR64", "patch\n", { inReplyTo: COVER });
+
+  it("collects every withdrawal on one physical line", () => {
+    const verdicts = recordOf(0, mail("r@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
+      "Please drop this patch, actually withdraw this series.\n")).verdicts;
+    expect(verdicts.map((v) => `${v.scope}:${(v.patches ?? []).join(",")}`)).toEqual(["patch:", "series:"]);
+  });
+
+  it("does not let one series' withdrawal reach another series in the same thread", () => {
+    const otherCover = mail("other-cover@example.com", "[PATCH 0/2] other: driver", "other cover\n");
+    const otherPatch = mail("other-p1@example.com", "[PATCH 1/2] other: driver", "other patch\n", { inReplyTo: "other-cover@example.com" });
+    const withdrawal = mail("w@example.com", "Re: [PATCH 0/2] other: driver", "Please drop this series.\n", { inReplyTo: "other-cover@example.com" });
+    const records = [cover, p1, p2, otherCover, otherPatch, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["posted", "posted"]);
+  });
+
+  it("applies an explicit series withdrawal to a series that has no cover letter", () => {
+    const withdrawal = mail("w@example.com", "Re: [PATCH 1/2] uprobes/x86: Emulate ENDBR as NOP",
+      "Please drop this series.\n", { inReplyTo: P1 });
+    const records = [p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const series = buildSeries(records, P1);
+    expect(series.cover_letter).toBeNull();
+    const report = patchStatusesOf(records, series);
+    expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "withdrawn"]);
+  });
+
+  it("judges applied and queued clause by clause", () => {
+    const verdicts = recordOf(0, mail("r@example.com", "Re: [PATCH 1/2] foo", "Applied, but not queued.\n")).verdicts;
+    expect(verdicts.map((v) => v.verdict)).toEqual(["applied"]);
+  });
+
+  it("does not read hedged, hypothetical or reported withdrawals as verdicts", () => {
+    for (const body of [
+      "I might withdraw this series.",
+      "I wonder whether we should drop this series.",
+      "This series was already withdrawn by the maintainer."
+    ]) {
+      expect(recordOf(0, mail("r@example.com", "Re: [PATCH 1/2] foo", `${body}\n`)).verdicts.map((v) => v.verdict), body).toEqual([]);
+    }
+  });
+
+  it("does read 'not only' as the positive statement it is", () => {
+    expect(recordOf(0, mail("r@example.com", "Re: [PATCH 1/2] foo", "Not only should we withdraw this series.\n"))
+      .verdicts.map((v) => `${v.verdict}/${v.scope}`)).toEqual(["withdrawn/series"]);
+  });
+});

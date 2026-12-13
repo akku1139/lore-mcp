@@ -34,6 +34,16 @@ withdrawn = get(f"{LORE}/all/{urllib.parse.quote(withdrawn_mid, safe='')}/t.mbox
 open(os.path.join(DEST, "uprobe-endbr-withdrawn.mbox.gz"), "wb").write(withdrawn)
 print("uprobe-endbr-withdrawn.mbox.gz", len(withdrawn))
 
+# Real mails where "withdrawn" is not about the submission (U-Boot bloblist: a specification
+# version) and where the withdrawal names the patch (thunderbolt/atlantic: "withdraw patch 1/2").
+for name, mid in [
+    ("u-boot-bloblist.mbox.gz", "CAC_iWj+jF+qsOA1vWNP6=pMq=XCRahOVbccJQz-AWPACRHPm+g@mail.gmail.com"),
+    ("thunderbolt-atlantic.mbox.gz", "3d1cc139-77a0-49aa-86c8-a723cd29b992@gmail.com"),
+]:
+    data = get(f"{LORE}/all/{urllib.parse.quote(mid, safe='')}/t.mbox.gz", "application/gzip")
+    open(os.path.join(DEST, name), "wb").write(data)
+    print(name, len(data))
+
 # The same thread rooted at patch 1 instead of the cover letter: lore's view is narrower (the
 # withdrawal is missing), which is what the tools have to work around.
 patch_rooted_mid = "20261213-uprobe-endbr-v1-1-fc7927b91c41@s.mail.nagoya-u.ac.jp"

@@ -1,5 +1,5 @@
 import type { SeriesResult, PatchView } from "./series";
-import type { ThreadRecord, Trailer, VerdictHit } from "./records";
+import { parseSubject, type ThreadRecord, type Trailer, type VerdictHit } from "./records";
 
 export type PatchState =
   | "applied"
@@ -16,10 +16,11 @@ export type PatchState =
 /**
  * How a message was tied to this patch:
  * - direct_reply / subject_match: a reply about this patch
+ * - named_patch: the message names this patch by number ("withdraw patch 1/2")
  * - applied_list: a "[NN/TT] subject" line plus commit in an applied notice (matched by number and subject)
  * - series_reply: a series-wide reply (only ever used for series_evidence)
  */
-export type Attribution = "direct_reply" | "subject_match" | "applied_list" | "series_reply";
+export type Attribution = "direct_reply" | "subject_match" | "named_patch" | "applied_list" | "series_reply";
 
 /** Normalise a subject for comparison: lower case, single spaces, no trailing dots. */
 function subjectKey(value: string): string {
@@ -141,7 +142,9 @@ function attributionOfVerdict(
   verdict: VerdictHit,
   patch: PatchView,
   patchRecord: ThreadRecord,
-  cover: ThreadRecord | null
+  cover: ThreadRecord | null,
+  /** True when the mail is part of this series (it answers or names one of its messages). */
+  inSeries: (record: ThreadRecord) => boolean
 ): Attribution | "ambiguous" | null {
   const direct = record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id;
   const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
@@ -149,7 +152,13 @@ function attributionOfVerdict(
   const coverMid = cover?.message_id ?? null;
   const seriesVerdict = verdict.verdict === "rejected" || verdict.verdict === "withdrawn";
 
-  if (verdict.scope === "series") return coverMid === null ? null : "series_reply";
+  // A verdict that names patches is about those patches, whatever mail it answers.
+  if (verdict.patches !== undefined && verdict.patches.length > 0) {
+    return patch.index !== null && verdict.patches.includes(patch.index) ? "named_patch" : null;
+  }
+  if (verdict.scope === "series") {
+    return inSeries(record) ? "series_reply" : null;
+  }
   if (verdict.scope === "patch") {
     if (direct) return "direct_reply";
     return sameSubject && !mentionsOthers ? "subject_match" : null;
@@ -203,6 +212,24 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
   const others = records.filter((r) => !r.subject_info.isPatch && !r.subject_info.isForward);
   const series_patches = series.patches;
 
+  // A thread can hold several series of the same version, so "this series" has to be tied to the
+  // series at hand: the mail must answer, reference, share a subject with, or name a patch of it.
+  const memberIds = new Set<string>([
+    ...series_patches.map((p) => p.message_id).filter((m): m is string => m !== null),
+    ...(coverMid ? [coverMid] : [])
+  ]);
+  const memberSubjects = new Set<string>(
+    [cover?.subject_info.clean ?? "", ...series_patches.map((p) => (p.subject ? parseSubject(p.subject).clean : ""))]
+      .map((subject) => subject.toLowerCase())
+      .filter((subject) => subject.length > 0)
+  );
+  const memberIndexes = new Set<number>(series_patches.map((p) => p.index).filter((i): i is number => i !== null));
+  const inSeries = (record: ThreadRecord): boolean =>
+    (record.in_reply_to !== null && memberIds.has(record.in_reply_to))
+    || record.references.some((ref) => memberIds.has(ref))
+    || (record.subject_info.clean.length > 0 && memberSubjects.has(record.subject_info.clean.toLowerCase()))
+    || record.mentioned_patch_numbers.some((n) => memberIndexes.has(n));
+
   const series_evidence: StatusEvidence[] = [];
   const seriesKeys = new Set<string>();
   const patches: PatchStatus[] = series_patches.map((patch): PatchStatus => {
@@ -247,7 +274,7 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       // Each verdict is attributed on its own, so one mail can withdraw the series and change one
       // patch, and a verdict that names its scope is never overruled by another on the same line.
       for (const hit of reply.verdicts) {
-        const attribution = attributionOfVerdict(reply, hit, patch, patchRecord, cover);
+        const attribution = attributionOfVerdict(reply, hit, patch, patchRecord, cover, inSeries);
         if (attribution === null) continue;
         if (attribution === "ambiguous") {
           const key = `${reply.message_id}|${hit.verdict}|${hit.line}`;

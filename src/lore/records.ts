@@ -218,6 +218,8 @@ export interface VerdictHit {
    * series by the attribution: silence is not an explicit series scope.
    */
   scope?: "series" | "patch";
+  /** Patch numbers the verdict names ("withdraw patch 1/2" gives [1]); it is about those patches. */
+  patches?: number[];
 }
 
 /**
@@ -229,21 +231,6 @@ const NEGATED_RE = new RegExp(
   "\\b(?:not|never|no\\s+longer)\\b(?:\\s+\\w+){0,3}\\s+(?:applied|queued|rejected|withdrawn)\\b" +
     "|\\bunapplied\\b" +
     "|\\b(?:not|never)\\s+(?:yet\\s+)?been\\b",
-  "i"
-);
-
-/**
- * Ways of withdrawing without the word "withdrawn": "Please ignore and drop this series. Sorry for the
- * noise!" is a withdrawal, and it was read as a plain reply that happens to ask a question.
- */
-const WITHDRAW_PHRASE_RE = new RegExp(
-  "\\b(?:" + [
-    "(?:please\\s+)?(?:ignore\\s+(?:and|&)\\s+|just\\s+)?(?:drop|disregard)\\s+(?:this|the|that|my|these)\\s+(?:\\w+\\s+){0,2}(?:series|patches|patch|set|submission)",
-    "(?:i\\s+(?:am|'m)\\s+)?withdraw(?:ing|n)?\\s+(?:this|the|my|these)\\s+(?:\\w+\\s+){0,2}(?:series|patches|patch|set|submission)",
-    "(?:scrap|abandon|shelve)\\s+(?:this|the|my)\\s+(?:\\w+\\s+){0,2}(?:series|patches|patch|set|submission)",
-    "no\\s+longer\\s+(?:pursuing|submitting|sending)\\s+(?:this|the|these)",
-    "(?:this|the)\\s+series\\s+(?:is|has\\s+been)\\s+withdrawn"
-  ].join("|") + ")\\b",
   "i"
 );
 
@@ -297,6 +284,67 @@ export function isDiffLine(line: string, inBlock: boolean): boolean {
   return inBlock || isHunkHeader(line) || line.startsWith("diff --git ");
 }
 
+/** A withdrawal verb. "withdrawn" alone is a verb form too, but it needs an object to count. */
+const WITHDRAW_VERB_RE = /\b(withdraw(?:n|ing|s)?|drop(?:ping|s)?|disregard(?:ing|s)?|scrap(?:ping|s)?|abandon(?:ing|s)?)\b/i;
+
+/** Hedged or indirect intent is not a decision: "I might withdraw", "I wonder whether we should drop". */
+const HEDGE_RE = /\b(?:might|may|could|would|perhaps|possibly|maybe|probably|likely|considering|wonder(?:ing)?|whether|if)\b/i;
+
+/** The object of a withdrawal has to be this submission, not a specification, a version or a commit. */
+const SERIES_OBJECT_RE = /\b(?:this|the|these|my|our|current)\s+(?:\w+\s+){0,2}(?:series|patches|patch\s+set|set|submission)\b/i;
+const PATCH_OBJECT_RE = /\b(?:this|the|that|my|our)\s+patch\b/i;
+
+/** The patch numbers a clause names ("patch 1/2", "patches 1 and 2"). */
+function patchNumbersIn(text: string): number[] {
+  const match = /\bpatch(?:es)?\s+([0-9][0-9\s,/andto-]*)/i.exec(text);
+  if (!match) return [];
+  const numbers: number[] = [];
+  for (const token of match[1]!.split(/[\s,]+/)) {
+    if (token === "" || /^(?:and|to|-|\/)$/i.test(token)) continue;
+    const value = Number.parseInt(token, 10);
+    if (!Number.isFinite(value)) break; // a verb follows ("and respin"): the list is over
+    numbers.push(value);
+  }
+  return numbers;
+}
+
+/**
+ * What a clause withdraws, if it withdraws anything. The verb alone is not enough: "<X> is withdrawn"
+ * about a specification, a version or another project says nothing about this submission, and a
+ * withdrawal of "patch 1/2" belongs to that patch rather than to whatever mail answers it.
+ */
+const STOP_WORK_RE = /\bno\s+longer\s+(?:pursuing|submitting|sending|working\s+on)\s+(?:this|these|the|it)\b/i;
+
+function withdrawalOf(clause: string): { scope?: "series" | "patch"; patches?: number[] } | null {
+  const text = clause.trim();
+  if (text === "" || isQuestionClause(text)) return null;
+  // "I am no longer pursuing this" stops the work without naming what it covers.
+  const stop = STOP_WORK_RE.exec(text);
+  if (stop) {
+    const after = text.slice(stop.index);
+    return SERIES_OBJECT_RE.test(after) ? { scope: "series" } : {};
+  }
+  const verb = WITHDRAW_VERB_RE.exec(text);
+  if (!verb) return null;
+  // "Not only should we withdraw this series" is a positive statement.
+  const stated = text.replace(/^not\s+only\b/i, "");
+  if (negatedBefore(stated, stated.indexOf(verb[0]))) return null;
+  if (HEDGE_RE.test(text.slice(0, verb.index))) return null;
+  const after = text.slice(verb.index);
+  // "was already withdrawn by the maintainer" reports someone else's past act, not this decision.
+  if (/\b(?:is|was|were|has\s+been|have\s+been|had\s+been)\s+(?:\w+\s+)?(?:withdrawn|dropped)\b[^.;]*\bby\s+\S+/i.test(text)) return null;
+  const patches = patchNumbersIn(after);
+  if (patches.length > 0) return { scope: "patch", patches };
+  if (PATCH_OBJECT_RE.test(after)) return { scope: "patch" };
+  if (SERIES_OBJECT_RE.test(after) || SERIES_OBJECT_RE.test(text)) return { scope: "series" };
+  return null;
+}
+
+/** A verdict that names this patch by number counts as being about it. */
+export function namesPatch(hit: VerdictHit, index: number | null): boolean {
+  return hit.patches !== undefined && index !== null && hit.patches.includes(index);
+}
+
 function hitsOf(lines: string[]): VerdictHit[] {
   const mask = diffMask(lines);
   const hits: VerdictHit[] = [];
@@ -307,50 +355,27 @@ function hitsOf(lines: string[]): VerdictHit[] {
     if (isDiffLine(line, mask[position] ?? false)) continue;
     const trimmed = line.trim();
     if (trimmed === "") continue;
-    // A negation of a status word kills the status verdicts on this line, but not every clause: a
-    // withdrawal later on the line is still read (and vice versa).
-    const negatedLine = NEGATED_RE.test(line);
-    const status = trimmed.replace(NEGATED_PHRASE_RE, " ");
-    const found: Verdict[] = [];
-    const scopeOf: Partial<Record<Verdict, "series" | "patch">> = {};
-    // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
-    // "Applied to for-next", "queued for v6.3"), not anywhere in a sentence ("I have applied everything").
-    if (!negatedLine) {
-      if (/^\W*applied\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(status) || /\bapplied to ['"][^'"]+['"]/i.test(status)) {
-        found.push("applied");
+    const found: Array<{ verdict: Verdict; scope?: "series" | "patch"; patches?: number[] }> = [];
+    for (const rawClause of trimmed.split(CLAUSE_SPLIT_RE)) {
+      const clause = rawClause.trim();
+      if (clause === "" || isQuestionClause(clause)) continue;
+      // Each clause is judged on its own: "Applied, but not queued" states one and denies the other.
+      const negatedClause = NEGATED_RE.test(clause) || /\bun(?:applied|queued|rejected|withdrawn)\b/i.test(clause);
+      const status = clause.replace(NEGATED_PHRASE_RE, " ");
+      if (!negatedClause) {
+        if (/^\W*applied\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(status) || /\bapplied to ['"][^'"]+['"]/i.test(status)) {
+          found.push({ verdict: "applied" });
+        }
+        if (/^\W*queued\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(status) || /\bqueued to ['"]?[\w./-]+/i.test(status)) found.push({ verdict: "queued" });
+        if (/^\W*(rejected|nacked)\s*[.,!;:-]*\s*(thanks\b|$)/i.test(status) || /^\s*Nacked-by:/i.test(status) || /^NAK\b/.test(status)) found.push({ verdict: "rejected" });
+        const requestsChange = /\bchanges[ -]requested\b/i.test(status)
+          || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(status)
+            && !(MAIL_FORMAT_RE.test(status) && !CONTENT_RE.test(status)));
+        if (requestsChange) found.push({ verdict: "changes_requested" });
       }
-      if (/^\W*queued\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(status) || /\bqueued to ['"]?[\w./-]+/i.test(status)) found.push("queued");
-      if (/^\W*(rejected|nacked)\s*[.,!;:-]*\s*(thanks\b|$)/i.test(status) || /^\s*Nacked-by:/i.test(status) || /^NAK\b/.test(status)) found.push("rejected");
+      const withdrawal = withdrawalOf(clause);
+      if (withdrawal) found.push({ verdict: "withdrawn", ...withdrawal });
     }
-    // "changes requested" also comes as "changes-requested" (Patchwork bot: "pw-bot: changes-requested").
-    // "Please fix your email quoting" is about how the reviewer's mail was written, not the patch: it is not
-    // a request to change the code, so it is not counted (the author may still have to resend, but that is
-    // a mailing problem, which the summary shows as a plain reply instead).
-    const requestsChange = !negatedLine && (/\bchanges[ -]requested\b/i.test(status)
-      || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(status)
-        && !(MAIL_FORMAT_RE.test(status) && !CONTENT_RE.test(status))));
-    if (requestsChange) {
-      found.push("changes_requested");
-    }
-    // A withdrawal is stated, not asked: "Should I drop this series?" is a question, and "no need to
-    // drop it" is its opposite, so neither counts. What is being withdrawn decides the scope: the
-    // object of the phrase, not any mention of "series" on the line ("drop this patch, the series
-    // continues" is about one patch).
-    if (!found.includes("withdrawn")) {
-      for (const clause of trimmed.split(CLAUSE_SPLIT_RE)) {
-        const text = clause.trim();
-        if (text === "" || isQuestionClause(text)) continue;
-        const phrase = WITHDRAW_PHRASE_RE.exec(text);
-        const stated = /\bwithdrawn\b/i.exec(text);
-        const match = phrase ?? stated;
-        if (!match || negatedBefore(text, match.index)) continue;
-        found.push("withdrawn");
-        const scope = withdrawalScopeOf(phrase ? phrase[0] : text);
-        if (scope) scopeOf.withdrawn = scope;
-        break;
-      }
-    }
-
     if (found.length === 0) continue;
     // The commit usually sits on the same line or on a link line right after the verdict.
     const nearby = [trimmed, ...lines.slice(position + 1, position + 8).map((l) => l.trim())].join("\n");
@@ -360,9 +385,12 @@ function hitsOf(lines: string[]): VerdictHit[] {
     const bareSha = /\b([0-9a-f]{40})\b/.exec(nearby.replace(/\?\S*/g, ""))?.[1];
     const commit = commitIdOf(nearby) ?? bareSha ?? messageCommit;
     const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
-    for (const verdict of found) {
-      const scope = scopeOf[verdict];
-      hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch, ...(scope ? { scope } : {}) });
+    const seen = new Set<string>();
+    for (const hit of found) {
+      const key = `${hit.verdict}|${hit.scope ?? ""}|${(hit.patches ?? []).join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push({ verdict: hit.verdict, line: trimmed.slice(0, 300), commit, branch, ...(hit.scope ? { scope: hit.scope } : {}), ...(hit.patches ? { patches: hit.patches } : {}) });
     }
   }
   return hits;
