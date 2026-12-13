@@ -99,16 +99,23 @@ function attributionOf(
   cover: ThreadRecord | null
 ): Attribution | "ambiguous" | null {
   if (record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id) return "direct_reply";
-  // A rejection of the series applies to every patch, even if it names some of them. It is a series
-  // rejection when it answers the cover letter directly, or when it is part of a reply chain under the
-  // cover letter: its References contain the cover letter and its subject is the cover's subject. A
-  // chain can insert intermediate replies, so In-Reply-To alone is not enough.
-  if (cover && cover.message_id && record.verdicts.some((v) => v.verdict === "rejected")) {
-    const direct = record.in_reply_to === cover.message_id;
-    const chained = record.references.includes(cover.message_id)
-      && record.subject_info.clean.length > 0
-      && record.subject_info.clean.toLowerCase() === cover.subject_info.clean.toLowerCase();
-    if (direct || chained) return "series_reply";
+  // A rejection or withdrawal of the series applies to every patch, even if it names some of them.
+  // It is series-wide when it answers the cover letter directly, or when it carries the cover's
+  // subject and either links to the cover or says the verdict is about the series ("drop this
+  // series"). The last part matters because a withdrawal is often a reply to a mail the archive
+  // never received: its References hold only that missing Message-ID, so the link cannot be used,
+  // while the text still says what it withdraws.
+  if (cover && cover.message_id) {
+    const seriesVerdict = record.verdicts.find((v) => v.verdict === "rejected" || v.verdict === "withdrawn");
+    if (seriesVerdict) {
+      const direct = record.in_reply_to === cover.message_id;
+      const sameSubjectAsCover = record.subject_info.clean.length > 0
+        && record.subject_info.clean.toLowerCase() === cover.subject_info.clean.toLowerCase();
+      const saysSeries = seriesVerdict.scope === "series";
+      if (direct || (sameSubjectAsCover && (record.references.includes(cover.message_id) || saysSeries))) {
+        return "series_reply";
+      }
+    }
   }
   const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
   const sameSubject = record.subject_info.clean.length > 0 && record.subject_info.clean === patchRecord.subject_info.clean;

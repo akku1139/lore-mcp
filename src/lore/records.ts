@@ -212,6 +212,11 @@ export interface VerdictHit {
   commit: string | null;
   /** Branch named after "applied to" (e.g. 'for-next'). */
   branch: string | null;
+  /**
+   * What a rejection or withdrawal is about: the whole series ("drop this series") or one patch
+   * ("drop this patch"). Undefined when the line does not say.
+   */
+  scope?: "series" | "patch";
 }
 
 /**
@@ -220,6 +225,24 @@ export interface VerdictHit {
  */
 const NEGATED_PHRASE_RE = /\b(no|not|never|without|nor|don'?t need|doesn'?t need|unapplied|un)\s+(further\s+|more\s+|any\s+|longer\s+)?(changes?[ -]requested|changes\s+needed|applied|queued|rejected|nacked|withdrawn|superseded)\b/gi;
 const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected|withdrawn)\b|\bunapplied\b/i;
+
+/**
+ * Ways of withdrawing without the word "withdrawn": "Please ignore and drop this series. Sorry for the
+ * noise!" is a withdrawal, and it was read as a plain reply that happens to ask a question.
+ */
+const WITHDRAW_PHRASE_RE = new RegExp(
+  "\\b(?:" + [
+    "(?:please\\s+)?(?:ignore\\s+(?:and|&)\\s+|just\\s+)?(?:drop|disregard)\\s+(?:this|the|that|my|these)\\s+(?:\\w+\\s+){0,2}(?:series|patches|patch|set|submission)",
+    "(?:i\\s+(?:am|'m)\\s+)?withdraw(?:ing|n)?\\s+(?:this|the|my|these)\\s+(?:\\w+\\s+){0,2}(?:series|patches|patch|set|submission)",
+    "(?:scrap|abandon|shelve)\\s+(?:this|the|my)\\s+(?:\\w+\\s+){0,2}(?:series|patches|patch|set|submission)",
+    "no\\s+longer\\s+(?:pursuing|submitting|sending)\\s+(?:this|the|these)",
+    "(?:this|the)\\s+series\\s+(?:is|has\\s+been)\\s+withdrawn"
+  ].join("|") + ")\\b",
+  "i"
+);
+
+/** "don't drop it", "no need to withdraw": the opposite of a withdrawal. */
+const KEEPING_PHRASE_RE = /\b(?:don'?t|do\s+not|shouldn'?t|should\s+not|never|not|no\s+need\s+to)\s+(?:drop|withdraw|disregard|scrap|abandon)\b/i;
 
 /**
  * Remarks about how a message was written or sent, not about the patch's content: quoting, top-posting,
@@ -249,6 +272,7 @@ function hitsOf(lines: string[]): VerdictHit[] {
     if (NEGATED_RE.test(line) || isDiffLine(line, mask[position] ?? false)) continue;
     const trimmed = line.trim().replace(NEGATED_PHRASE_RE, " ");
     const found: Verdict[] = [];
+    const scopeOf: Partial<Record<Verdict, "series" | "patch">> = {};
     // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
     // "Applied to for-next", "queued for v6.3"), not anywhere in a sentence ("I have applied everything").
     if (/^\W*applied\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(trimmed) || /\bapplied to ['"][^'"]+['"]/i.test(trimmed)) {
@@ -266,7 +290,19 @@ function hitsOf(lines: string[]): VerdictHit[] {
     if (requestsChange) {
       found.push("changes_requested");
     }
-    if (/^\W*withdrawn\b/i.test(trimmed) || /\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed)) found.push("withdrawn");
+    // A withdrawal is stated, not asked: "Should I drop this series?" is a question, and "no need to
+    // drop it" is its opposite, so neither counts. What is being withdrawn decides the scope: the
+    // object of the phrase, not any mention of "series" on the line ("drop this patch, the series
+    // continues" is about one patch).
+    const phrase = WITHDRAW_PHRASE_RE.exec(trimmed);
+    const statedWithdrawal = /^\W*withdrawn\b/i.test(trimmed)
+      || (/\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed));
+    const phrasedWithdrawal = phrase !== null && !trimmed.includes("?") && !KEEPING_PHRASE_RE.test(trimmed);
+    if (statedWithdrawal || phrasedWithdrawal) {
+      found.push("withdrawn");
+      const about = statedWithdrawal ? trimmed : phrase![0];
+      scopeOf.withdrawn = /\b(series|patches|patch\s+set|set|submission)\b/i.test(about) ? "series" : "patch";
+    }
     if (found.length === 0) continue;
     // The commit usually sits on the same line or on a link line right after the verdict.
     const nearby = [trimmed, ...lines.slice(position + 1, position + 8).map((l) => l.trim())].join("\n");
@@ -276,7 +312,10 @@ function hitsOf(lines: string[]): VerdictHit[] {
     const bareSha = /\b([0-9a-f]{40})\b/.exec(nearby.replace(/\?\S*/g, ""))?.[1];
     const commit = commitIdOf(nearby) ?? bareSha ?? messageCommit;
     const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
-    for (const verdict of found) hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch });
+    for (const verdict of found) {
+      const scope = scopeOf[verdict];
+      hits.push({ verdict, line: trimmed.slice(0, 300), commit, branch, ...(scope ? { scope } : {}) });
+    }
   }
   return hits;
 }
