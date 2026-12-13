@@ -200,3 +200,69 @@ describe("a mail reposted by B4 Relay", () => {
     });
   });
 });
+
+describe("parsing the relay header", () => {
+  const withOriginal = (value: string): string =>
+    `From: Relay <devnull+x@kernel.org>\nX-Original-From: ${value}\n` +
+    `Message-ID: <m@example.com>\nSubject: [PATCH] foo\nDate: Mon, 1 Dec 2026 00:00:00 +0000\n\nbody\n`;
+
+  it("reads a quoted display name without mistaking it for the address", async () => {
+    stubThread([withOriginal('"John \\"Johnny\\" Doe" <john@example.com>')]);
+    const page = await loadThreadPage("m@example.com", {
+      bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 10
+    });
+    expect(page.messages[0]!.original_from).toEqual({ name: 'John "Johnny" Doe', address: "john@example.com" });
+  });
+
+  it("decodes an encoded-word display name", async () => {
+    stubThread([withOriginal("=?utf-8?B?VmVua2F0IFlhZGxhcGF0aQ==?= <venkat@example.com>")]);
+    const page = await loadThreadPage("m@example.com", {
+      bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 10
+    });
+    expect(page.messages[0]!.original_from).toEqual({ name: "Venkat Yadlapati", address: "venkat@example.com" });
+  });
+
+  it("gives up instead of putting the whole header in the address", async () => {
+    for (const value of ["not an address at all", "<broken", "Group: a@example.com;"]) {
+      stubThread([withOriginal(value)]);
+      const { records } = await loadThreadRecords("m@example.com");
+      expect(records[0]!.author_email, value).toBe("devnull+x@kernel.org"); // falls back to From
+    }
+  });
+});
+
+describe("who closed a question", () => {
+  const patch = parsed("p@example.com", ["Dev", "dev@example.com"], "[PATCH 1/1] foo: fix", "patch body");
+  const question = {
+    ...parsed("q@example.com", ["Relay", "devnull+q@kernel.org"], "Re: [PATCH 1/1] foo: fix", "Is this safe?", "p@example.com"),
+    original_from: { name: "Dev", address: "dev@example.com" }
+  };
+  const relayedFrom = (id: string, from: string, original: string | undefined) => ({
+    ...parsed(id, [from, `${from.replace(/\W/g, "")}@kernel.org`], "Re: [PATCH 1/1] foo: fix", "Yes, it is fine.", "q@example.com"),
+    ...(original ? { original_from: { name: "Dev", address: original } } : {})
+  });
+
+  const summaryOf = (reply: ReturnType<typeof relayedFrom>) => {
+    const records = [patch, question, reply].map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "p@example.com");
+    return summarizeThread(records, series, "p@example.com", patchStatusesOf(records, series).patches);
+  };
+
+  it("does not close a question when the same author replies through another relay", () => {
+    // Different From (another relay address), same X-Original-From: still the asker's own follow-up.
+    const summary = summaryOf(relayedFrom("r1@example.com", "Other Relay", "dev@example.com"));
+    expect(summary.answered_questions).toEqual([]);
+    expect(summary.open_questions.map((q) => q.message_id)).toContain("q@example.com");
+  });
+
+  it("closes it when a different author answers", () => {
+    const summary = summaryOf(relayedFrom("r2@example.com", "Maint", "maint@example.com"));
+    expect(summary.answered_questions).toHaveLength(1);
+    expect(summary.answered_questions[0]).toMatchObject({
+      message_id: "q@example.com",
+      answered_by_message_id: "r2@example.com",
+      answered_by: "maint@example.com"
+    });
+    expect(summary.open_questions).toEqual([]);
+  });
+});

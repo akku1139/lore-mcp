@@ -10,15 +10,25 @@ interface AddressLike {
 }
 
 /**
- * Parse an address header value ("Name <addr>", "addr", or a quoted name). Used for the headers
- * relays add, which are machine-written and simple.
+ * Parse one address header value with the MIME parser, the way an RFC 5322 field is read: quoted
+ * display names with escapes, comments, encoded words and bare addresses all have to survive, and a
+ * hand-written pattern got them wrong (a quoted name carrying a quote was returned as the address).
+ * Returns null when the field holds no single address, so the caller falls back instead of
+ * inventing one.
  */
-function addressFromHeader(value: string | null): { name: string; address: string } | null {
+async function parseAddressHeader(value: string | null): Promise<{ name: string; address: string } | null> {
   if (!value) return null;
-  const angled = /^\s*"?([^"<]*?)"?\s*<([^<>]+)>\s*$/.exec(value);
-  if (angled) return { name: angled[1]!.trim(), address: angled[2]!.trim() };
-  const bare = value.trim().replace(/^<|>$/g, "");
-  return bare ? { name: "", address: bare } : null;
+  // The value came out of a header, so it may still be folded; never inject a line into the probe.
+  const unfolded = value.replace(/\r?\n[ \t]*/g, " ").trim();
+  if (!unfolded) return null;
+  try {
+    const probe = await PostalMime.parse(`From: ${unfolded}\r\n\r\n`, { attachmentEncoding: "arraybuffer" });
+    const from = probe.from as AddressLike | undefined;
+    const address = from?.address?.trim();
+    return address ? { name: from?.name?.trim() ?? "", address } : null;
+  } catch {
+    return null;
+  }
 }
 
 function addressValue(value: unknown): unknown {
@@ -211,7 +221,7 @@ export async function parseLoreMessage(rawBytes: Uint8Array, options: ParseOptio
     from: addressValue(email.from),
     // When a relay reposted the mail (B4 Relay, some list software), From is the relay and the real
     // author is here. b4 itself reads this header for the same reason.
-    original_from: addressFromHeader(headerValue(headers, "x-original-from")),
+    original_from: await parseAddressHeader(headerValue(headers, "x-original-from")),
     sender: headerValue(headers, "sender"),
     to: (email.to ?? []).map(addressValue),
     cc: (email.cc ?? []).map(addressValue),
