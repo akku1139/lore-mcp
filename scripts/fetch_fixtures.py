@@ -24,6 +24,19 @@ for name, mid in threads.items():
     open(os.path.join(DEST, name), "wb").write(data)
     print(name, len(data))
 
+# One message in both encodings lore serves it: /raw is an mbox of one message (envelope line and
+# mboxrd quoting), the thread mbox is the same bytes with the separators of all its siblings.
+# parseLoreMessage() must decode the two identically, so keep the pair in step.
+raw_mid = "2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com"
+raw_path = f"{LORE}/all/{urllib.parse.quote(raw_mid, safe='')}/raw"
+for name, path, accept in [
+    ("raw-envelope.txt", raw_path, "message/rfc822, text/plain;q=0.9, */*;q=0.1"),
+    ("raw-envelope-thread.mbox.gz", f"{LORE}/all/{urllib.parse.quote(raw_mid, safe='')}/t.mbox.gz", "application/gzip"),
+]:
+    data = get(path, accept)
+    open(os.path.join(DEST, name), "wb").write(data)
+    print(name, len(data))
+
 atoms = {
     "search-mt6589-page2.atom": ("linux-mediatek", {"x": "A", "q": "MT6589", "l": "3", "o": "3"}),
     "search-takano32-from.atom": ("linux-arm-kernel", {"x": "A", "q": "f:takano32@gmail.com", "l": "5"}),
