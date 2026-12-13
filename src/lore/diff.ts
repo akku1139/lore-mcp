@@ -22,8 +22,27 @@ const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 /** The @@run and the ranges of a combined (merge) hunk header. */
 const COMBINED_HUNK_SHAPE = /^(@{3,}) (.+?) \1(?: |$)/;
 
-/** "literal N" / "delta N": how many base85 lines follow a binary patch header. */
-const BINARY_SIZE = /^(?:literal|delta) (\d+)$/;
+/**
+ * "literal N" / "delta N" opens a base85 block. N is the size of the pre-base85 data (the
+ * uncompressed literal, or the size of the delta), NOT the number of lines that follow: git splits
+ * the deflated data into lines of at most 52 bytes and ends each block with an empty line.
+ */
+const BINARY_BLOCK_HEADER = /^(?:literal|delta) \d+$/;
+
+/** A-Z is 1..26 bytes on the line, a-z is 27..52. */
+const BASE85_HEAD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/**
+ * One line of a binary patch payload: the leading character says how many bytes it carries, and the
+ * rest is exactly ceil(bytes/4)*5 base85 characters. That is a strong enough shape to stop at prose
+ * if the empty line that terminates a block is ever lost on the way.
+ */
+function isBase85PayloadLine(line: string): boolean {
+  const head = BASE85_HEAD.indexOf(line[0] ?? "");
+  if (head < 0) return false;
+  const bytes = head + 1;
+  return line.length === 1 + Math.ceil(bytes / 4) * 5;
+}
 
 export function isHunkHeader(line: string): boolean {
   if (!line.startsWith("@@")) return false;
@@ -153,20 +172,22 @@ function consumeCombinedLine(line: string, counts: CombinedCounts): boolean {
   if (line.startsWith("\\")) return true;
   const parents = counts.oldLeft.length;
   if (line.length < parents) return false;
-  let inResult = false;
+  // A line reaches the result unless some parent has it as a removal.
+  let inResult = true;
   for (let i = 0; i < parents; i += 1) {
     const column = line[i];
-    if (column === " ") {
+    if (column === "-") inResult = false;
+    else if (column !== " " && column !== "+") return false;
+  }
+  for (let i = 0; i < parents; i += 1) {
+    const column = line[i];
+    // A space means "this parent has the line" only when the line also reached the result; the
+    // lines a parent dropped are shown as "-" in its column, and a " " there is "in neither".
+    const inParent = column === "-" || (column === " " && inResult);
+    if (inParent) {
       counts.oldLeft[i]! -= 1;
-      inResult = true;
-    } else if (column === "-") {
-      counts.oldLeft[i]! -= 1;
-    } else if (column === "+") {
-      inResult = true;
-    } else {
-      return false;
+      if (counts.oldLeft[i]! < 0) return false;
     }
-    if (counts.oldLeft[i]! < 0) return false;
   }
   if (inResult) {
     counts.newLeft -= 1;
@@ -175,7 +196,8 @@ function consumeCombinedLine(line: string, counts: CombinedCounts): boolean {
   return true;
 }
 
-type BinaryState = "size" | { left: number } | null;
+/** "payload": reading base85 lines; "between": after a block's terminating empty line. */
+type BinaryState = "payload" | "between" | null;
 
 /**
  * Which lines sit inside a diff block.
@@ -223,24 +245,50 @@ export function diffMask(lines: string[]): boolean[] {
       continue;
     }
 
-    // Binary payload: exactly as many base85 lines as the header declared.
+    // Binary patch: a block is "literal N" / "delta N" followed by base85 lines and an empty line.
     if (binary !== null) {
-      if (binary === "size") {
-        const size = BINARY_SIZE.exec(line);
-        if (!size) {
+      if (binary === "payload") {
+        if (line === "") {
+          binary = "between"; // the empty line ends this block; a reverse block may follow
+          mask.push(true);
+          continue;
+        }
+        if (!isBase85PayloadLine(line)) {
           endBlock();
           mask.push(false);
           continue;
         }
-        binary = Number(size[1]) > 0 ? { left: Number(size[1]) } : null;
         mask.push(true);
         continue;
       }
-      mask.push(true);
-      if (line !== "") {
-        binary.left -= 1;
-        if (binary.left <= 0) binary = null;
+      // Between the blocks of one binary patch: the other direction, the file headers, or the
+      // next file's diff, which may well be a text diff.
+      if (BINARY_BLOCK_HEADER.test(line)) {
+        binary = "payload";
+        mask.push(true);
+        continue;
       }
+      if (HUNK_HEADER.test(line)) {
+        binary = null;
+        sawHunk = true;
+        hunk = hunkCountsOf(line);
+        mask.push(true);
+        continue;
+      }
+      const combinedAfterBinary = line.startsWith("@@@") ? combinedCountsOf(line) : null;
+      if (combinedAfterBinary) {
+        binary = null;
+        sawHunk = true;
+        combined = combinedAfterBinary;
+        mask.push(true);
+        continue;
+      }
+      if (line === "" || DIFF_HEADER_LINE.test(line) || line.startsWith("\\")) {
+        mask.push(true);
+        continue;
+      }
+      endBlock();
+      mask.push(false);
       continue;
     }
 
@@ -284,13 +332,12 @@ export function diffMask(lines: string[]): boolean[] {
     }
     if (line.startsWith("GIT binary patch")) {
       sawBinary = true;
-      binary = "size";
+      binary = "between";
       mask.push(true);
       continue;
     }
-    if (sawBinary && BINARY_SIZE.test(line)) {
-      const count = Number(BINARY_SIZE.exec(line)?.[1] ?? 0);
-      binary = count > 0 ? { left: count } : null;
+    if (sawBinary && BINARY_BLOCK_HEADER.test(line)) {
+      binary = "payload";
       mask.push(true);
       continue;
     }

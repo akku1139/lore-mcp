@@ -1,0 +1,12 @@
+diff --cc f.c
+index 8116473,c5ecd72..205f103
+--- a/f.c
++++ b/f.c
+@@@ -1,5 -1,5 +1,5 @@@
+  one
+- TWO-br1
+ -TWO-br2
+++TWO-merged
+  three
+  four
+  five

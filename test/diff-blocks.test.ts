@@ -4,6 +4,11 @@ import { isDiffStart } from "../src/lore/diff";
 import { buildThreadPage, stripDiff } from "../src/lore/thread";
 import { patchStatusResult } from "../src/lore/analysis";
 import type { ParsedLoreMessage } from "../src/lore/types";
+import { readFileSync } from "node:fs";
+
+/** A fixture captured from real git output (see the test below for how each was made). */
+const fixtureText = (name: string): string =>
+  readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 const msg = (id: string, body: string): ParsedLoreMessage => ({
   message_id: `<${id}>`, subject: "Re: [PATCH net 1/1] foo: fix", from: { name: "Rev", address: "rev@x" }, sender: null,
@@ -181,72 +186,76 @@ describe("several diff blocks in one body", () => {
   });
 });
 
-describe("binary patches", () => {
-  const lines = [
-    "Please apply.",
-    "diff --git a/logo.png b/logo.png",
-    "index 1234567..89abcde 100644",
-    "GIT binary patch",
-    "literal 4",
-    "LcmZQzU|?a",
-    "LcmZQzU|?b",
-    "LcmZQzU|?c",
-    "LcmZQzU|?d",
-    "",
-    "Thanks, and please review the rest."
-  ];
+describe("binary patches, from real git output", () => {
+  // git diff --binary on a 300-byte file whose 4 middle bytes changed. "delta 23" is the size of
+  // the delta, not a line count: each direction is a single base85 line, and a blank line ends it.
+  const delta = fixtureText("git-binary-delta.diff");
+  // git diff --binary after emptying the same file. "literal 0" still has one payload line, and the
+  // reverse direction ("literal 300") follows the blank line.
+  const emptied = fixtureText("git-binary-literal-zero.diff");
 
-  it("masks the literal payload by its declared line count", () => {
-    const mask = diffMask(lines);
-    expect(mask.slice(1, 9)).toEqual([true, true, true, true, true, true, true, true]);
-    expect(mask[0]).toBe(false);
-    expect(mask[9]).toBe(false);
-    expect(mask[10]).toBe(false);
+  /** Every line git wrote, ignoring the empty entry after the file's last newline. */
+  const contentMask = (text: string): { lines: string[]; mask: boolean[] } => {
+    const lines = text.split("\n");
+    const withoutTrailer = lines.slice(0, lines.at(-1) === "" ? -1 : undefined);
+    return { lines: withoutTrailer, mask: diffMask(lines).slice(0, withoutTrailer.length) };
+  };
+
+  it("masks every line of a delta patch, including the reverse block", () => {
+    const { lines, mask } = contentMask(delta);
+    expect(lines.filter((l) => l.startsWith("delta "))).toHaveLength(2);
+    expect(mask.every(Boolean)).toBe(true);
+    const payload = lines.filter((l) =>
+      l !== "" && !/^(?:diff |index |GIT binary patch$|(?:literal|delta) )/.test(l));
+    expect(payload).toHaveLength(2); // one base85 line per direction, not "delta 23" lines
   });
 
-  it("keeps the prose after the payload", () => {
-    const stripped = stripDiff(lines.join("\n"));
-    expect(stripped.text).toContain("Please apply.");
-    expect(stripped.text).toContain("Thanks, and please review the rest.");
-    expect(stripped.text).not.toContain("LcmZQzU|?a");
-    expect(stripped.text).toContain("[diff omitted: 8 lines;");
+  it("masks the payload of literal 0, which the declared size cannot predict", () => {
+    const { lines, mask } = contentMask(emptied);
+    const zero = lines.indexOf("literal 0");
+    expect(zero).toBeGreaterThan(0);
+    expect(lines[zero + 1]).toBe("HcmV?d00001");
+    expect(mask[zero + 1]).toBe(true);
+    expect(mask.every(Boolean)).toBe(true);
+    expect(lines).toContain("literal 300");
   });
 
-  it("handles delta lines and a payload of zero lines", () => {
-    const delta = ["diff --git a/x b/x", "index 111..222", "GIT binary patch", "delta 2", "abc", "def", "", "Prose"];
-    expect(diffMask(delta)).toEqual([true, true, true, true, true, true, false, false]);
-    const empty = ["diff --git a/x b/x", "GIT binary patch", "literal 0", "HcmV?d00001", "", "Prose"];
-    // literal 0 declares no payload lines, so the "HcmV?d00001" placeholder is not part of it.
-    expect(diffMask(empty)).toEqual([true, true, true, false, false, false]);
+  it("keeps the prose written under a binary patch", () => {
+    const stripped = stripDiff(`${delta}\nThanks, applying.\n`);
+    expect(stripped.text).toContain("Thanks, applying.");
+    expect(stripped.text).not.toContain("GIT binary patch");
+    expect(stripped.text).not.toContain("delta 23");
+    expect(stripped.removed).toBeGreaterThanOrEqual(9);
+  });
+
+  it("stops at prose even if a block's empty line was lost", () => {
+    // A real payload line (41 chars: the head character says how many bytes it carries), then prose
+    // that is not base85-shaped, so the block ends there instead of eating the reply.
+    const payload = "fcmZ3(w1$aqsqZNXRfFBKxxza4t|@QilVbz`VR{G6";
+    const lines = ["diff --git a/x b/x", "GIT binary patch", "delta 23", payload, "Thanks, applied."];
+    expect(diffMask(lines)).toEqual([true, true, true, true, false]);
   });
 });
 
-describe("combined (merge) diffs", () => {
-  // Two parents, three lines each side: a context line, one removed in parent 1 ("- " + content),
-  // one added in parent 2 (" +" + content), then a context line.
-  const lines = [
-    "diff --cc drivers/net/foo.c",
-    "index abc123,def456..789abc",
-    "--- a/drivers/net/foo.c",
-    "+++ b/drivers/net/foo.c",
-    "@@@ -1,3 -1,2 +1,3 @@@",
-    "  context",
-    "- removed in parent one",
-    " +added in parent two",
-    "- Please fix the locking in v2."
-  ];
+describe("combined (merge) diffs, from real git output", () => {
+  // git show --cc of a two-parent merge that changed the same line in both branches. The hunk
+  // declares 5/5/5 lines and has seven payload lines: each parent contributes its own version.
+  const combined = fixtureText("git-combined-merge.diff");
 
-  it("masks the combined hunk body", () => {
-    // The hunk declares 3 old lines for parent 1 (context, removal, " +" line) and 3 result lines,
-    // so the bullet after them is prose even though it starts with the same two columns.
-    expect(diffMask(lines)).toEqual([true, true, true, true, true, true, true, true, false]);
+  it("masks the whole combined patch", () => {
+    const lines = combined.split("\n");
+    const mask = diffMask(lines);
+    expect(lines[0]).toBe("diff --cc f.c");
+    expect(lines[4]).toBe("@@@ -1,5 -1,5 +1,5 @@@");
+    for (let i = 0; i < 12; i += 1) expect(mask[i], `line ${i}: ${lines[i]}`).toBe(true);
+    expect(mask[12]).toBe(false); // the empty entry after the final newline
   });
 
-  it("omits it from the body but keeps the bullet under it", () => {
-    const stripped = stripDiff(lines.join("\n"));
-    expect(stripped.text).toContain("[diff omitted: 8 lines;");
-    expect(stripped.text).not.toContain("removed in parent one");
+  it("keeps a bullet written under it, because the declared ranges are used up", () => {
+    const stripped = stripDiff(`${combined}- Please fix the locking in v2.\n`);
     expect(stripped.text).toContain("- Please fix the locking in v2.");
+    expect(stripped.text).not.toContain("TWO-merged");
+    expect(stripped.removed).toBe(12);
   });
 
   it("does not treat a line that only looks like a combined header as one", () => {
@@ -269,5 +278,29 @@ describe("extended headers", () => {
       "Prose"
     ];
     expect(diffMask(lines)).toEqual([true, true, true, true, true, true, true, true, false, false]);
+  });
+});
+
+describe("a binary file and a text file in the same patch", () => {
+  it("switches back to hunk handling for the text diff", () => {
+    const payload = "fcmZ3(w1$aqsqZNXRfFBKxxza4t|@QilVbz`VR{G6";
+    const lines = [
+      "diff --git a/logo.bin b/logo.bin",
+      "GIT binary patch",
+      "delta 23",
+      payload,
+      "",
+      "diff --git a/f.c b/f.c",
+      "--- a/f.c",
+      "+++ b/f.c",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "",
+      "Please review."
+    ];
+    const mask = diffMask(lines);
+    for (let i = 0; i < 11; i += 1) expect(mask[i], `line ${i}: ${lines[i]}`).toBe(true);
+    expect(mask[12]).toBe(false);
   });
 });
