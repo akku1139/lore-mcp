@@ -1,5 +1,5 @@
 import type { SeriesResult, PatchView } from "./series";
-import type { ThreadRecord, Trailer } from "./records";
+import type { ThreadRecord, Trailer, VerdictHit } from "./records";
 
 export type PatchState =
   | "applied"
@@ -130,6 +130,44 @@ function attributionOf(
   return null;
 }
 
+/**
+ * How one verdict reaches this patch. A verdict that states its own reach wins: "drop this series"
+ * is series-wide wherever the mail sits, and "drop this patch" is never widened to the series, not
+ * even by answering the cover. Only a verdict that says nothing about its reach is placed by the
+ * mail's position in the thread.
+ */
+function attributionOfVerdict(
+  record: ThreadRecord,
+  verdict: VerdictHit,
+  patch: PatchView,
+  patchRecord: ThreadRecord,
+  cover: ThreadRecord | null
+): Attribution | "ambiguous" | null {
+  const direct = record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id;
+  const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
+  const sameSubject = record.subject_info.clean.length > 0 && record.subject_info.clean === patchRecord.subject_info.clean;
+  const coverMid = cover?.message_id ?? null;
+  const seriesVerdict = verdict.verdict === "rejected" || verdict.verdict === "withdrawn";
+
+  if (verdict.scope === "series") return coverMid === null ? null : "series_reply";
+  if (verdict.scope === "patch") {
+    if (direct) return "direct_reply";
+    return sameSubject && !mentionsOthers ? "subject_match" : null;
+  }
+
+  if (direct) return "direct_reply";
+  if (cover && coverMid && seriesVerdict) {
+    const sameSubjectAsCover = record.subject_info.clean.length > 0
+      && record.subject_info.clean.toLowerCase() === cover.subject_info.clean.toLowerCase();
+    if (record.in_reply_to === coverMid || (sameSubjectAsCover && record.references.includes(coverMid))) {
+      return "series_reply";
+    }
+  }
+  if (sameSubject && !mentionsOthers) return "subject_match";
+  if (coverMid && record.in_reply_to === coverMid) return mentionsOthers ? "ambiguous" : "series_reply";
+  return null;
+}
+
 export interface StatusReport {
   patches: PatchStatus[];
   /**
@@ -184,29 +222,11 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
     // Replies (non-patch messages) that talk about this patch.
     for (const reply of others) {
       if (isOtherVersion(reply, patch)) continue;
-      const attribution = attributionOf(reply, patch, patchRecord, cover);
-      if (attribution === null) continue;
-      if (attribution === "ambiguous") {
-        // Named several patches: report once at series level, never as evidence for this patch.
-        for (const hit of reply.verdicts) {
-          const key = `${reply.message_id}|${hit.verdict}|${hit.line}`;
-          if (seriesKeys.has(key)) continue;
-          seriesKeys.add(key);
-          series_evidence.push({
-            state: hit.verdict === "applied" ? "possibly_applied" : hit.verdict,
-            attribution: "series_reply",
-            message_id: reply.message_id,
-            from: reply.author_email || reply.author_name || reply.from_email || reply.from_name,
-            date: reply.date,
-            line: hit.line,
-            commit: hit.commit,
-            branch: hit.branch
-          });
-        }
-        continue;
-      }
       const from = reply.author_email || reply.author_name || reply.from_email || reply.from_name;
-      if (attribution !== "series_reply") {
+      // Trailers and automated reviews belong to the message, not to one verdict: they count when the
+      // message talks about this patch rather than the series.
+      const replyAttribution = attributionOf(reply, patch, patchRecord, cover);
+      if (replyAttribution !== null && replyAttribution !== "ambiguous" && replyAttribution !== "series_reply") {
         for (const trailer of reply.trailers.filter((t: Trailer) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) {
           reviews.push({ name: trailer.name, value: trailer.value, message_id: reply.message_id, kind: "trailer" });
         }
@@ -224,7 +244,27 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
           });
         }
       }
+      // Each verdict is attributed on its own, so one mail can withdraw the series and change one
+      // patch, and a verdict that names its scope is never overruled by another on the same line.
       for (const hit of reply.verdicts) {
+        const attribution = attributionOfVerdict(reply, hit, patch, patchRecord, cover);
+        if (attribution === null) continue;
+        if (attribution === "ambiguous") {
+          const key = `${reply.message_id}|${hit.verdict}|${hit.line}`;
+          if (seriesKeys.has(key)) continue;
+          seriesKeys.add(key);
+          series_evidence.push({
+            state: hit.verdict === "applied" ? "possibly_applied" : hit.verdict,
+            attribution: "series_reply",
+            message_id: reply.message_id,
+            from,
+            date: reply.date,
+            line: hit.line,
+            commit: hit.commit,
+            branch: hit.branch
+          });
+          continue;
+        }
         evidence.push({
           state: hit.verdict === "changes_requested" ? "changes_requested" : hit.verdict === "applied" && attribution === "series_reply" ? "possibly_applied" : hit.verdict,
           attribution,

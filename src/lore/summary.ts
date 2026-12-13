@@ -70,13 +70,21 @@ function who(r: ThreadRecord): string {
  * The patch a message is about: the patch it replies to, or the only patch with the same subject.
  * Returns null when the match is missing or ambiguous.
  */
-function patchOwnerOf(r: ThreadRecord, index: PatchIndex): PatchStatus | null {
+function patchOwnerOf(
+  r: ThreadRecord,
+  index: PatchIndex,
+  cover: { message_id: string | null; clean: string } | null
+): PatchStatus | null {
   if (r.in_reply_to) {
     const direct = index.byMessageId.get(r.in_reply_to);
     if (direct) return direct;
+    // A question put to the cover letter is about the series, not about the patch whose title
+    // happens to match the cover's ("[PATCH 0/2] foo" and "[PATCH 1/2] foo" share a clean subject).
+    if (cover?.message_id && r.in_reply_to === cover.message_id) return null;
   }
   const clean = r.subject_info.clean.toLowerCase();
   if (!clean) return null;
+  if (cover && cover.clean.toLowerCase() === clean) return null;
   const tag = r.subject_info.versionTag;
   const same = (index.byCleanSubject.get(clean) ?? [])
     .filter((p) => tag === null || p.version === null || tag === p.version);
@@ -215,10 +223,26 @@ export function summarizeThread(
     else repliesByParent.set(r.in_reply_to, [r]);
   }
   const patchIndex = indexPatches(statuses);
+  const coverId = series.cover_letter?.message_id ?? null;
+  const coverRecord = coverId ? records.find((x) => x.message_id === coverId) ?? null : null;
+  const cover = coverId && coverRecord
+    ? { message_id: coverId, clean: coverRecord.subject_info.clean }
+    : null;
+  /** Later than the question: by Date when both carry one, by archive order otherwise. */
+  const isLater = (candidate: ThreadRecord, question: ThreadRecord): boolean => {
+    const q = Date.parse(question.date ?? "");
+    const c = Date.parse(candidate.date ?? "");
+    if (!Number.isNaN(q) && !Number.isNaN(c) && q !== c) return c > q;
+    return candidate.index > question.index;
+  };
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null || r.subject_info.isForward) continue;
     const answer = (repliesByParent.get(r.message_id) ?? [])
-      .find((s) => s.index > r.index && (s.author_email || s.from_email) !== (r.author_email || r.from_email));
+      .find((s) =>
+        // A forward relays someone else's mail; it answers nothing.
+        !s.subject_info.isForward
+        && isLater(s, r)
+        && (s.author_email || s.from_email) !== (r.author_email || r.from_email));
     if (answer) {
       for (const question of r.questions) {
         answeredQuestions.push({
@@ -234,7 +258,7 @@ export function summarizeThread(
       continue;
     }
 
-    const owner = patchOwnerOf(r, patchIndex);
+    const owner = patchOwnerOf(r, patchIndex, cover);
     let state: "open" | "possibly_answered" | "unknown";
     let evidence: string | null = null;
     if (!owner) {

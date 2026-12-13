@@ -155,6 +155,68 @@ describe("telling a withdrawal from a question about withdrawing", () => {
     expect(verdictsOf("The patch was never withdrawn, it still applies.\n")).toEqual([]);
   });
 
+  it("does not read a question that mentions 'withdrawn' as a withdrawal", () => {
+    expect(verdictsOf("Should this series be withdrawn?\n")).toEqual([]);
+    expect(verdictsOf("Has this patch been withdrawn?\n")).toEqual([]);
+  });
+
+  it("does not read a negated withdrawal as a withdrawal", () => {
+    for (const body of [
+      "I'm not withdrawing this series.",
+      "I won't withdraw this series.",
+      "I do not think we should withdraw this series.",
+      "There is no reason to drop this series."
+    ]) {
+      expect(verdictsOf(`${body}\n`), body).toEqual([]);
+    }
+  });
+
+  it("judges each clause of a line on its own", () => {
+    // A question later on the line does not cancel the withdrawal stated before it.
+    expect(verdictsOf("I will drop this series, but should I retain patch 2?\n")).toEqual(["withdrawn"]);
+    // A negation in the second sentence does not cancel the first one either.
+    expect(verdictsOf("Please drop this series. I would not drop the other patch.\n")).toEqual(["withdrawn"]);
+  });
+
+  it("records the scope the text states, and nothing when it states none", () => {
+    const scopeOf = (body: string) =>
+      recordOf(0, mail("r@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP", body)).verdicts[0]?.scope;
+    expect(scopeOf("Please drop this patch.\n")).toBe("patch");
+    expect(scopeOf("Please ignore and drop this series.\n")).toBe("series");
+    expect(scopeOf("I am no longer pursuing this.\n")).toBeUndefined();
+  });
+
+  it("widens an explicit series scope even when it answers a single patch", () => {
+    // The reverse of the case above: a mail in reply to patch 1 says it withdraws the series.
+    const withdrawal = mail("w3@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
+      "I'm withdrawing this series due to the IBT report.\n", { inReplyTo: P1 });
+    const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "withdrawn"]);
+    expect(report.patches[0]!.evidence.find((e) => e.message_id === "w3@example.com")?.attribution).toBe("series_reply");
+  });
+
+  it("attributes one mail's two verdicts separately", () => {
+    // Before, the first verdict's scope decided the attribution of every verdict in the message, so
+    // the final "withdraw this series" was read as patch-only.
+    const withdrawal = mail("w4@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
+      "Please drop this patch.\nActually, withdraw this series.\n", { inReplyTo: COVER });
+    const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "withdrawn"]);
+    expect(report.patches[1]!.evidence.find((e) => e.message_id === "w4@example.com")?.attribution).toBe("series_reply");
+  });
+
+  it("widens an explicit series scope when the parent is missing and the subject names a patch", () => {
+    // The parent is not archived and the subject is patch 2's title, which is not the cover's: the
+    // scope in the text still says the whole series is withdrawn.
+    const withdrawal = mail("w5@example.com", "Re: [PATCH 2/2] selftests/bpf: Add uprobe trigger benchmarks on ENDBR64",
+      "Please ignore and drop this series. Sorry for the noise!\n", { inReplyTo: GHOST, references: `<${GHOST}>` });
+    const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "withdrawn"]);
+  });
+
   it("still reads 'drop this patch' as a withdrawal of that patch only", () => {
     const withdrawal = mail("w@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
       "Please drop this patch, the series continues.\n", { inReplyTo: P1 });

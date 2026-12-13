@@ -247,8 +247,30 @@ const WITHDRAW_PHRASE_RE = new RegExp(
   "i"
 );
 
-/** "don't drop it", "no need to withdraw": the opposite of a withdrawal. */
-const KEEPING_PHRASE_RE = /\b(?:don'?t|do\s+not|shouldn'?t|should\s+not|never|not|no\s+need\s+to)\s+(?:drop|withdraw|disregard|scrap|abandon)\b/i;
+/**
+ * A verdict is stated per clause, not per line: "I will drop this series, but should I keep patch 2?"
+ * states a withdrawal and asks something else, and "Please drop this series. I would not drop the
+ * other patch." negates only its second clause.
+ */
+const CLAUSE_SPLIT_RE = /(?<=[.!?;:])\s+|,\s+/;
+
+/**
+ * A clause that asks something: "Should this series be withdrawn?" is a question, not a withdrawal.
+ * The question mark can sit at the end of a later comma-clause ("Should I drop this series, or
+ * respin it?"), so a clause that opens with an interrogative is a question on its own.
+ */
+function isQuestionClause(clause: string): boolean {
+  if (/\?\s*$/.test(clause)) return true;
+  return /^(?:should|shall|is|are|was|were|has|have|do|does|did|can|could|would|will|may|might|why|what|how|who|when|where)\b/i.test(clause);
+}
+
+/**
+ * A negation in front of the match reverses it: "I'm not withdrawing this series", "won't withdraw",
+ * "I do not think we should withdraw", "there is no reason to drop".
+ */
+function negatedBefore(clause: string, index: number): boolean {
+  return /n't\b|\b(?:not|never|no|nor|none)\b/i.test(clause.slice(0, index));
+}
 
 /** What the phrase itself says is withdrawn; undefined when it does not say ("no longer pursuing this"). */
 function withdrawalScopeOf(text: string): "series" | "patch" | undefined {
@@ -282,24 +304,31 @@ function hitsOf(lines: string[]): VerdictHit[] {
   // several lines below "Applied, thanks!" (b4 puts it under the patch subject).
   const messageCommit = commitIdOf(lines.join("\n"));
   for (const [position, line] of lines.entries()) {
-    if (NEGATED_RE.test(line) || isDiffLine(line, mask[position] ?? false)) continue;
-    const trimmed = line.trim().replace(NEGATED_PHRASE_RE, " ");
+    if (isDiffLine(line, mask[position] ?? false)) continue;
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    // A negation of a status word kills the status verdicts on this line, but not every clause: a
+    // withdrawal later on the line is still read (and vice versa).
+    const negatedLine = NEGATED_RE.test(line);
+    const status = trimmed.replace(NEGATED_PHRASE_RE, " ");
     const found: Verdict[] = [];
     const scopeOf: Partial<Record<Verdict, "series" | "patch">> = {};
     // Applied / queued / rejected count only as the subject of a short status line ("Applied, thanks!",
     // "Applied to for-next", "queued for v6.3"), not anywhere in a sentence ("I have applied everything").
-    if (/^\W*applied\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(trimmed) || /\bapplied to ['"][^'"]+['"]/i.test(trimmed)) {
-      found.push("applied");
+    if (!negatedLine) {
+      if (/^\W*applied\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(status) || /\bapplied to ['"][^'"]+['"]/i.test(status)) {
+        found.push("applied");
+      }
+      if (/^\W*queued\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(status) || /\bqueued to ['"]?[\w./-]+/i.test(status)) found.push("queued");
+      if (/^\W*(rejected|nacked)\s*[.,!;:-]*\s*(thanks\b|$)/i.test(status) || /^\s*Nacked-by:/i.test(status) || /^NAK\b/.test(status)) found.push("rejected");
     }
-    if (/^\W*queued\s*[.,!;:-]*\s*(thanks\b|to\s|$)/i.test(trimmed) || /\bqueued to ['"]?[\w./-]+/i.test(trimmed)) found.push("queued");
-    if (/^\W*(rejected|nacked)\s*[.,!;:-]*\s*(thanks\b|$)/i.test(trimmed) || /^\s*Nacked-by:/i.test(trimmed) || /^NAK\b/.test(trimmed)) found.push("rejected");
     // "changes requested" also comes as "changes-requested" (Patchwork bot: "pw-bot: changes-requested").
     // "Please fix your email quoting" is about how the reviewer's mail was written, not the patch: it is not
     // a request to change the code, so it is not counted (the author may still have to resend, but that is
     // a mailing problem, which the summary shows as a plain reply instead).
-    const requestsChange = /\bchanges[ -]requested\b/i.test(trimmed)
-      || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(trimmed)
-        && !(MAIL_FORMAT_RE.test(trimmed) && !CONTENT_RE.test(trimmed)));
+    const requestsChange = !negatedLine && (/\bchanges[ -]requested\b/i.test(status)
+      || (/\b(please (fix|resend|send)|needs (a )?v\d|please respin|v\d please)\b/i.test(status)
+        && !(MAIL_FORMAT_RE.test(status) && !CONTENT_RE.test(status))));
     if (requestsChange) {
       found.push("changes_requested");
     }
@@ -307,15 +336,21 @@ function hitsOf(lines: string[]): VerdictHit[] {
     // drop it" is its opposite, so neither counts. What is being withdrawn decides the scope: the
     // object of the phrase, not any mention of "series" on the line ("drop this patch, the series
     // continues" is about one patch).
-    const phrase = WITHDRAW_PHRASE_RE.exec(trimmed);
-    const statedWithdrawal = /^\W*withdrawn\b/i.test(trimmed)
-      || (/\bwithdrawn\b/i.test(trimmed) && /\bpatch|series\b/i.test(trimmed));
-    const phrasedWithdrawal = phrase !== null && !trimmed.includes("?") && !KEEPING_PHRASE_RE.test(trimmed);
-    if (statedWithdrawal || phrasedWithdrawal) {
-      found.push("withdrawn");
-      const scope = withdrawalScopeOf(statedWithdrawal ? trimmed : phrase![0]);
-      if (scope) scopeOf.withdrawn = scope;
+    if (!found.includes("withdrawn")) {
+      for (const clause of trimmed.split(CLAUSE_SPLIT_RE)) {
+        const text = clause.trim();
+        if (text === "" || isQuestionClause(text)) continue;
+        const phrase = WITHDRAW_PHRASE_RE.exec(text);
+        const stated = /\bwithdrawn\b/i.exec(text);
+        const match = phrase ?? stated;
+        if (!match || negatedBefore(text, match.index)) continue;
+        found.push("withdrawn");
+        const scope = withdrawalScopeOf(phrase ? phrase[0] : text);
+        if (scope) scopeOf.withdrawn = scope;
+        break;
+      }
     }
+
     if (found.length === 0) continue;
     // The commit usually sits on the same line or on a link line right after the verdict.
     const nearby = [trimmed, ...lines.slice(position + 1, position + 8).map((l) => l.trim())].join("\n");
