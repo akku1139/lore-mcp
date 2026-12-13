@@ -37,12 +37,15 @@ Requires Node.js 24+ and pnpm.
 ```sh
 pnpm install
 pnpm typecheck
-pnpm test     # node --test test/*
+pnpm test     # node --test test/*.test.ts
 ```
 
 The tests run on Node's built-in runner against the TypeScript sources directly (Node strips the
 types; there is no test framework and no build step), so a test file imports `./harness.ts` for the
-few helpers the runner does not have: `expect` (over `node:assert`) and global stubs.
+few helpers the runner does not have: `expect` (over `node:assert`) and global stubs. The glob is
+`test/*.test.ts` rather than `test/*`: a bare `test/*` also passes the `test/fixtures` directory to
+the runner, which Node 24 tries to load as a module and fails (the fixture blobs are data, not
+tests).
 
 Run locally:
 
