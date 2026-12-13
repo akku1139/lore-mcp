@@ -180,3 +180,94 @@ describe("several diff blocks in one body", () => {
     expect(diffMask(lines)).toEqual([false, true, true, true, true, false, false, true, true]);
   });
 });
+
+describe("binary patches", () => {
+  const lines = [
+    "Please apply.",
+    "diff --git a/logo.png b/logo.png",
+    "index 1234567..89abcde 100644",
+    "GIT binary patch",
+    "literal 4",
+    "LcmZQzU|?a",
+    "LcmZQzU|?b",
+    "LcmZQzU|?c",
+    "LcmZQzU|?d",
+    "",
+    "Thanks, and please review the rest."
+  ];
+
+  it("masks the literal payload by its declared line count", () => {
+    const mask = diffMask(lines);
+    expect(mask.slice(1, 9)).toEqual([true, true, true, true, true, true, true, true]);
+    expect(mask[0]).toBe(false);
+    expect(mask[9]).toBe(false);
+    expect(mask[10]).toBe(false);
+  });
+
+  it("keeps the prose after the payload", () => {
+    const stripped = stripDiff(lines.join("\n"));
+    expect(stripped.text).toContain("Please apply.");
+    expect(stripped.text).toContain("Thanks, and please review the rest.");
+    expect(stripped.text).not.toContain("LcmZQzU|?a");
+    expect(stripped.text).toContain("[diff omitted: 8 lines;");
+  });
+
+  it("handles delta lines and a payload of zero lines", () => {
+    const delta = ["diff --git a/x b/x", "index 111..222", "GIT binary patch", "delta 2", "abc", "def", "", "Prose"];
+    expect(diffMask(delta)).toEqual([true, true, true, true, true, true, false, false]);
+    const empty = ["diff --git a/x b/x", "GIT binary patch", "literal 0", "HcmV?d00001", "", "Prose"];
+    // literal 0 declares no payload lines, so the "HcmV?d00001" placeholder is not part of it.
+    expect(diffMask(empty)).toEqual([true, true, true, false, false, false]);
+  });
+});
+
+describe("combined (merge) diffs", () => {
+  // Two parents, three lines each side: a context line, one removed in parent 1 ("- " + content),
+  // one added in parent 2 (" +" + content), then a context line.
+  const lines = [
+    "diff --cc drivers/net/foo.c",
+    "index abc123,def456..789abc",
+    "--- a/drivers/net/foo.c",
+    "+++ b/drivers/net/foo.c",
+    "@@@ -1,3 -1,2 +1,3 @@@",
+    "  context",
+    "- removed in parent one",
+    " +added in parent two",
+    "- Please fix the locking in v2."
+  ];
+
+  it("masks the combined hunk body", () => {
+    // The hunk declares 3 old lines for parent 1 (context, removal, " +" line) and 3 result lines,
+    // so the bullet after them is prose even though it starts with the same two columns.
+    expect(diffMask(lines)).toEqual([true, true, true, true, true, true, true, true, false]);
+  });
+
+  it("omits it from the body but keeps the bullet under it", () => {
+    const stripped = stripDiff(lines.join("\n"));
+    expect(stripped.text).toContain("[diff omitted: 8 lines;");
+    expect(stripped.text).not.toContain("removed in parent one");
+    expect(stripped.text).toContain("- Please fix the locking in v2.");
+  });
+
+  it("does not treat a line that only looks like a combined header as one", () => {
+    expect(diffMask(["@@@ not a hunk header @@@", "Prose"])).toEqual([false, false]);
+  });
+});
+
+describe("extended headers", () => {
+  it("masks copy and dissimilarity headers", () => {
+    const lines = [
+      "diff --git a/a.c b/b.c",
+      "similarity index 90%",
+      "rename from a/a.c",
+      "rename to b/b.c",
+      "diff --git a/c.c b/d.c",
+      "dissimilarity index 20%",
+      "copy from c.c",
+      "copy to d.c",
+      "",
+      "Prose"
+    ];
+    expect(diffMask(lines)).toEqual([true, true, true, true, true, true, true, true, false, false]);
+  });
+});
