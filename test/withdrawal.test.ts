@@ -312,6 +312,37 @@ describe("clause-level verdicts and series identity", () => {
     expect(verdicts.map((v) => `${v.scope}:${(v.patches ?? []).join(",")}`)).toEqual(["patch:", "series:"]);
   });
 
+  it("does not apply a named patch withdrawal to another series' patch of the same number", () => {
+    // Two series of the same version in one thread, each with a patch 1. The mail withdraws beta's
+    // patch 1/2; alpha's patch 1 must stay posted.
+    const alphaCover = mail("ac@example.com", "[PATCH 0/2] alpha: fix", "cover a\n");
+    const alpha1 = mail("a1@example.com", "[PATCH 1/2] alpha: one", "a1\n", { inReplyTo: "ac@example.com" });
+    const alpha2 = mail("a2@example.com", "[PATCH 2/2] alpha: two", "a2\n", { inReplyTo: "ac@example.com" });
+    const betaCover = mail("bc@example.com", "[PATCH 0/2] beta: fix", "cover b\n");
+    const beta1 = mail("b1@example.com", "[PATCH 1/2] beta: one", "b1\n", { inReplyTo: "bc@example.com" });
+    const beta2 = mail("b2@example.com", "[PATCH 2/2] beta: two", "b2\n", { inReplyTo: "bc@example.com" });
+    const withdrawal = mail("w@example.com", "Re: [PATCH 1/2] beta: one", "Please withdraw patch 1/2.\n", { inReplyTo: "b1@example.com" });
+    const records = [alphaCover, alpha1, alpha2, betaCover, beta1, beta2, withdrawal].map((message, index) => recordOf(index, message));
+
+    const alpha = patchStatusesOf(records, buildSeries(records, "a1@example.com"));
+    expect(alpha.patches.map((p) => p.state)).toEqual(["posted", "posted"]);
+    expect(alpha.patches[0]!.evidence).toEqual([]);
+
+    const beta = patchStatusesOf(records, buildSeries(records, "b1@example.com"));
+    expect(beta.patches.map((p) => p.state)).toEqual(["withdrawn", "posted"]);
+    expect(beta.patches[0]!.evidence[0]).toMatchObject({ attribution: "named_patch", message_id: "w@example.com" });
+  });
+
+  it("does not use a named patch whose total is not this series' total", () => {
+    // "patch 1/3" cannot be a patch of a two-patch series.
+    const withdrawal = mail("w@example.com", "Re: [PATCH 1/2] uprobes/x86: Emulate ENDBR as NOP",
+      "Please withdraw patch 1/3.\n", { inReplyTo: P1 });
+    const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["posted", "posted"]);
+    expect(withdrawal.subject).toBe("Re: [PATCH 1/2] uprobes/x86: Emulate ENDBR as NOP");
+  });
+
   it("does not let one series' withdrawal reach another series in the same thread", () => {
     const otherCover = mail("other-cover@example.com", "[PATCH 0/2] other: driver", "other cover\n");
     const otherPatch = mail("other-p1@example.com", "[PATCH 1/2] other: driver", "other patch\n", { inReplyTo: "other-cover@example.com" });

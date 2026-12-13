@@ -144,7 +144,9 @@ function attributionOfVerdict(
   patchRecord: ThreadRecord,
   cover: ThreadRecord | null,
   /** True when the mail is part of this series (it answers or names one of its messages). */
-  inSeries: (record: ThreadRecord) => boolean
+  inSeries: (record: ThreadRecord) => boolean,
+  /** How many patches this series has, when known: "patch 1/2" belongs to a two-patch series. */
+  seriesTotal: number | null
 ): Attribution | "ambiguous" | null {
   const direct = record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id;
   const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
@@ -152,8 +154,12 @@ function attributionOfVerdict(
   const coverMid = cover?.message_id ?? null;
   const seriesVerdict = verdict.verdict === "rejected" || verdict.verdict === "withdrawn";
 
-  // A verdict that names patches is about those patches, whatever mail it answers.
+  // A verdict that names patches is about those patches - but only in the series the mail belongs
+  // to, and only when the numbers are out of this series' total. A thread can hold two series of the
+  // same version, each with a patch 1.
   if (verdict.patches !== undefined && verdict.patches.length > 0) {
+    if (!inSeries(record)) return null;
+    if (verdict.patchTotal !== undefined && seriesTotal !== null && verdict.patchTotal !== seriesTotal) return null;
     return patch.index !== null && verdict.patches.includes(patch.index) ? "named_patch" : null;
   }
   if (verdict.scope === "series") {
@@ -223,12 +229,12 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       .map((subject) => subject.toLowerCase())
       .filter((subject) => subject.length > 0)
   );
-  const memberIndexes = new Set<number>(series_patches.map((p) => p.index).filter((i): i is number => i !== null));
+  // Membership is decided by where the mail sits and what it is titled: mentioning "1/2" is not
+  // membership, since every series of two patches has a patch 1.
   const inSeries = (record: ThreadRecord): boolean =>
     (record.in_reply_to !== null && memberIds.has(record.in_reply_to))
     || record.references.some((ref) => memberIds.has(ref))
-    || (record.subject_info.clean.length > 0 && memberSubjects.has(record.subject_info.clean.toLowerCase()))
-    || record.mentioned_patch_numbers.some((n) => memberIndexes.has(n));
+    || (record.subject_info.clean.length > 0 && memberSubjects.has(record.subject_info.clean.toLowerCase()));
 
   const series_evidence: StatusEvidence[] = [];
   const seriesKeys = new Set<string>();
@@ -274,7 +280,7 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       // Each verdict is attributed on its own, so one mail can withdraw the series and change one
       // patch, and a verdict that names its scope is never overruled by another on the same line.
       for (const hit of reply.verdicts) {
-        const attribution = attributionOfVerdict(reply, hit, patch, patchRecord, cover, inSeries);
+        const attribution = attributionOfVerdict(reply, hit, patch, patchRecord, cover, inSeries, series.total);
         if (attribution === null) continue;
         if (attribution === "ambiguous") {
           const key = `${reply.message_id}|${hit.verdict}|${hit.line}`;

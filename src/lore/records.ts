@@ -220,6 +220,8 @@ export interface VerdictHit {
   scope?: "series" | "patch";
   /** Patch numbers the verdict names ("withdraw patch 1/2" gives [1]); it is about those patches. */
   patches?: number[];
+  /** The total those numbers are out of ("1/2" gives 2), which ties them to one series. */
+  patchTotal?: number;
 }
 
 /**
@@ -294,18 +296,25 @@ const HEDGE_RE = /\b(?:might|may|could|would|perhaps|possibly|maybe|probably|lik
 const SERIES_OBJECT_RE = /\b(?:this|the|these|my|our|current)\s+(?:\w+\s+){0,2}(?:series|patches|patch\s+set|set|submission)\b/i;
 const PATCH_OBJECT_RE = /\b(?:this|the|that|my|our)\s+patch\b/i;
 
-/** The patch numbers a clause names ("patch 1/2", "patches 1 and 2"). */
-function patchNumbersIn(text: string): number[] {
+/**
+ * The patch numbers a clause names ("patch 1/2", "patches 1 and 2"), and the total the numbers are
+ * out of ("1/2" gives 2): the total says which series the numbers belong to when a thread holds more
+ * than one of the same version.
+ */
+function patchNumbersIn(text: string): { indexes: number[]; total: number | null } {
   const match = /\bpatch(?:es)?\s+([0-9][0-9\s,/andto-]*)/i.exec(text);
-  if (!match) return [];
-  const numbers: number[] = [];
+  if (!match) return { indexes: [], total: null };
+  const indexes: number[] = [];
+  let total: number | null = null;
   for (const token of match[1]!.split(/[\s,]+/)) {
     if (token === "" || /^(?:and|to|-|\/)$/i.test(token)) continue;
+    const range = /^(\d+)\s*\/\s*(\d+)$/.exec(token);
     const value = Number.parseInt(token, 10);
     if (!Number.isFinite(value)) break; // a verb follows ("and respin"): the list is over
-    numbers.push(value);
+    indexes.push(value);
+    if (range && total === null) total = Number.parseInt(range[2]!, 10);
   }
-  return numbers;
+  return { indexes, total };
 }
 
 /**
@@ -315,7 +324,7 @@ function patchNumbersIn(text: string): number[] {
  */
 const STOP_WORK_RE = /\bno\s+longer\s+(?:pursuing|submitting|sending|working\s+on)\s+(?:this|these|the|it)\b/i;
 
-function withdrawalOf(clause: string): { scope?: "series" | "patch"; patches?: number[] } | null {
+function withdrawalOf(clause: string): { scope?: "series" | "patch"; patches?: number[]; patchTotal?: number } | null {
   const text = clause.trim();
   if (text === "" || isQuestionClause(text)) return null;
   // "I am no longer pursuing this" stops the work without naming what it covers.
@@ -333,8 +342,8 @@ function withdrawalOf(clause: string): { scope?: "series" | "patch"; patches?: n
   const after = text.slice(verb.index);
   // "was already withdrawn by the maintainer" reports someone else's past act, not this decision.
   if (/\b(?:is|was|were|has\s+been|have\s+been|had\s+been)\s+(?:\w+\s+)?(?:withdrawn|dropped)\b[^.;]*\bby\s+\S+/i.test(text)) return null;
-  const patches = patchNumbersIn(after);
-  if (patches.length > 0) return { scope: "patch", patches };
+  const { indexes, total } = patchNumbersIn(after);
+  if (indexes.length > 0) return { scope: "patch", patches: indexes, ...(total !== null ? { patchTotal: total } : {}) };
   if (PATCH_OBJECT_RE.test(after)) return { scope: "patch" };
   if (SERIES_OBJECT_RE.test(after) || SERIES_OBJECT_RE.test(text)) return { scope: "series" };
   return null;
@@ -355,7 +364,7 @@ function hitsOf(lines: string[]): VerdictHit[] {
     if (isDiffLine(line, mask[position] ?? false)) continue;
     const trimmed = line.trim();
     if (trimmed === "") continue;
-    const found: Array<{ verdict: Verdict; scope?: "series" | "patch"; patches?: number[] }> = [];
+    const found: Array<{ verdict: Verdict; scope?: "series" | "patch"; patches?: number[]; patchTotal?: number }> = [];
     for (const rawClause of trimmed.split(CLAUSE_SPLIT_RE)) {
       const clause = rawClause.trim();
       if (clause === "" || isQuestionClause(clause)) continue;
@@ -387,10 +396,18 @@ function hitsOf(lines: string[]): VerdictHit[] {
     const branch = /applied to\s+['"]?([A-Za-z0-9_./-]+)/i.exec(trimmed)?.[1] ?? null;
     const seen = new Set<string>();
     for (const hit of found) {
-      const key = `${hit.verdict}|${hit.scope ?? ""}|${(hit.patches ?? []).join(",")}`;
+      const key = `${hit.verdict}|${hit.scope ?? ""}|${(hit.patches ?? []).join(",")}|${hit.patchTotal ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      hits.push({ verdict: hit.verdict, line: trimmed.slice(0, 300), commit, branch, ...(hit.scope ? { scope: hit.scope } : {}), ...(hit.patches ? { patches: hit.patches } : {}) });
+      hits.push({
+        verdict: hit.verdict,
+        line: trimmed.slice(0, 300),
+        commit,
+        branch,
+        ...(hit.scope ? { scope: hit.scope } : {}),
+        ...(hit.patches ? { patches: hit.patches } : {}),
+        ...(hit.patchTotal !== undefined ? { patchTotal: hit.patchTotal } : {})
+      });
     }
   }
   return hits;

@@ -215,7 +215,7 @@ export function createServer(): McpServer {
       description:
         "Estimate each patch's state from thread evidence: posted, under_review, changes_requested, queued, applied, possibly_applied, " +
         "rejected, withdrawn, superseded or unknown. Every state lists its evidence with the Message-ID, the sender, and an attribution: " +
-        "direct_reply (a reply to this patch), subject_match (a reply with the same title), named_patch (the message names this patch by number, e.g. \"withdraw patch 1/2\"), applied_list (a [NN/TT] line of an applied notice " +
+        "direct_reply (a reply to this patch), subject_match (a reply with the same title), named_patch (the message names this patch by number in this series, e.g. \"withdraw patch 1/2\"), applied_list (a [NN/TT] line of an applied notice " +
         "linked to this series, matched by number and full title), series_reply (a series-wide reply, such as a NAK to the cover letter, " +
         "which rejects every patch). Series-wide replies appear once in series_evidence and are summarised in series_states. A forwarded message is never evidence. target is the requested patch, or the " +
         "series posting with the same number when the requested message is a later resend (requested_is_later_posting is then true). " +
