@@ -3,7 +3,7 @@ import { assertUsableResponse, formatUpstreamReport, hintForStatus, readPreview 
 
 async function failureText(response: Response, requestUrl = "https://lore.kernel.org/all/x/raw"): Promise<string> {
   try {
-    await assertUsableResponse(response, "lore message", requestUrl, 12);
+    await assertUsableResponse(response, "lore message", requestUrl, { elapsedMs: 12 });
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -72,5 +72,49 @@ describe("readPreview", () => {
     const preview = await readPreview(new Response("abcdefghij"), 4);
     expect(new TextDecoder().decode(preview.bytes)).toBe("abcd");
     expect(preview.truncated).toBe(true);
+    expect(preview.error).toBeUndefined();
+  });
+
+  it("reports a body that breaks instead of silently returning less", async () => {
+    const preview = await readPreview(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("partial"));
+      },
+      // Fails only once the queued chunk has been read, the way a reset mid-body behaves.
+      pull(controller) {
+        controller.error(new TypeError("terminated"));
+      }
+    })), 1024, { label: "lore search", requestUrl: "https://lore.kernel.org/all/" });
+    expect(new TextDecoder().decode(preview.bytes)).toBe("partial");
+    expect(preview.error?.kind).toBe("network");
+    expect(preview.error?.retryable).toBe(true);
+  });
+
+  it("reports a body read that our own timeout aborted", async () => {
+    const aborted = AbortSignal.abort();
+    const preview = await readPreview(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("partial"));
+        controller.error(new DOMException("The operation was aborted.", "AbortError"));
+      }
+    })), 1024, { label: "lore search", requestUrl: "https://lore.kernel.org/all/", signal: aborted });
+    expect(preview.error?.kind).toBe("timeout");
+  });
+});
+
+describe("an error report whose body broke while being read", () => {
+  it("still reports the status, and says the body read failed", async () => {
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("No results"));
+      },
+      pull(controller) {
+        controller.error(new TypeError("terminated"));
+      }
+    }), { status: 502, headers: { "content-type": "text/plain" } });
+    const text = await failureText(response);
+    expect(text).toContain("HTTP 502");
+    expect(text).toContain("No results");
+    expect(text).toContain("Reading the body failed after 10 bytes: network");
   });
 });

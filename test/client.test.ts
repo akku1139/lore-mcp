@@ -66,3 +66,55 @@ describe("upstream Accept negotiation", () => {
     expect(seen[0]).toMatch(/application\/atom\+xml/);
   });
 });
+
+describe("search: HTML answers and bodies that break", () => {
+  const args = { list: "all", query: "x", limit: 3, offset: 0 } as const;
+
+  const brokenBody = (first: string): ReadableStream<Uint8Array> => new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(first));
+    },
+    pull(controller) {
+      controller.error(new TypeError("terminated"));
+    }
+  });
+
+  it("reports a 404 bot page as not_found and says the body read failed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(brokenBody("Not Found"), {
+      status: 404, headers: { "content-type": "text/html" }
+    })));
+    const error = await searchLore(args).then(() => new Error("expected failure"), (e: unknown) => e as Error);
+    expect((error as { kind?: string }).kind).toBe("not_found");
+    expect(error.message).toContain("Not Found");
+    expect(error.message).toContain("Reading the body failed after 9 bytes: network");
+  });
+
+  it("reports a 2xx HTML challenge as upstream_blocked, with the body read failure attached", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(brokenBody("<html><title>Anubis"), {
+      status: 200, headers: { "content-type": "text/html; charset=UTF-8" }
+    })));
+    const error = await searchLore(args).then(() => new Error("expected failure"), (e: unknown) => e as Error);
+    expect((error as { kind?: string }).kind).toBe("upstream_blocked");
+    expect(error.message).toContain("Anubis");
+    expect(error.message).toContain("Reading the body failed after 19 bytes: network");
+    expect(error.message).toMatch(/proof-of-work/);
+  });
+
+  it("does not mistake a body it could not read for an empty result", async () => {
+    // The "No results found" page is recognized by its body; a body that broke must not be mistaken
+    // for it, or a timeout would be reported as "the query has no results".
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(brokenBody("No results"), {
+      status: 404, headers: { "content-type": "text/html" }
+    })));
+    const error = await searchLore(args).then(() => new Error("expected failure"), (e: unknown) => e as Error);
+    expect((error as { kind?: string }).kind).toBe("not_found");
+  });
+
+  it("still treats the intact empty-result page as an empty result", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html><pre>[No results found]</pre></html>", {
+      status: 404, headers: { "content-type": "text/html; charset=UTF-8" }
+    })));
+    const result = await searchLore(args);
+    expect(result).toMatchObject({ count: 0, has_more: false, next_offset: null, duplicates_removed: 0 });
+  });
+});

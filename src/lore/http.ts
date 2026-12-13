@@ -93,11 +93,24 @@ export interface ReadContext {
   signal?: AbortSignal | undefined;
 }
 
-/** Read at most `maxBytes` of a body and cancel the rest. */
+export interface PreviewContext {
+  label: string;
+  requestUrl: string;
+  elapsedMs?: number | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+/**
+ * Read at most `maxBytes` of a body and cancel the rest. This is used to describe a response that is
+ * already a failure, so it does not throw: whatever was read is returned together with the failure,
+ * and the caller decides whether the preview is still worth reporting. Silently dropping the failure
+ * made a stalled body look like a short one.
+ */
 export async function readPreview(
   response: Response,
-  maxBytes: number
-): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  maxBytes: number,
+  context?: PreviewContext
+): Promise<{ bytes: Uint8Array; truncated: boolean; error?: LoreError }> {
   const stream = response.body;
   if (!stream) return { bytes: new Uint8Array(0), truncated: false };
 
@@ -105,6 +118,7 @@ export async function readPreview(
   const chunks: Uint8Array[] = [];
   let total = 0;
   let truncated = false;
+  let readError: LoreError | undefined;
   try {
     while (true) {
       if (total >= maxBytes) {
@@ -123,8 +137,11 @@ export async function readPreview(
       chunks.push(value);
       total += value.byteLength;
     }
-  } catch {
-    // Preview is best-effort; keep whatever was read.
+  } catch (error) {
+    readError = classifyReadError(error, context ?? {
+      label: "lore response",
+      requestUrl: response.url
+    });
   } finally {
     try { await reader.cancel(); } catch { /* best-effort cancellation */ }
   }
@@ -135,7 +152,7 @@ export async function readPreview(
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return { bytes, truncated };
+  return readError ? { bytes, truncated, error: readError } : { bytes, truncated };
 }
 
 export async function readStreamWithLimit(
@@ -253,7 +270,9 @@ export interface UpstreamReport {
   statusText?: string | undefined;
   headers?: Headers | undefined;
   elapsedMs?: number | undefined;
-  body?: { bytes: Uint8Array; truncated: boolean } | undefined;
+  body?: { bytes: Uint8Array; truncated: boolean; error?: LoreError } | undefined;
+  /** Set when the body was not read at all (see readPreview). */
+  bodyError?: string | undefined;
   networkError?: string | undefined;
   hint?: string | undefined;
 }
@@ -286,6 +305,12 @@ export function formatUpstreamReport(report: UpstreamReport): string {
     lines.push("<<<");
     lines.push(text);
     lines.push(">>>");
+    if (report.body.error) {
+      // The status is still the primary failure; say that the body could not be read in full.
+      lines.push(`Reading the body failed after ${report.body.bytes.byteLength} bytes: ${report.body.error.kind}`);
+    }
+  } else if (report.bodyError) {
+    lines.push(`Response body could not be read: ${report.bodyError}`);
   }
   if (report.hint) {
     lines.push(`Hint: ${report.hint}`);
@@ -297,12 +322,32 @@ export function formatUpstreamReport(report: UpstreamReport): string {
  * Throw a detailed LoreError unless the response is a usable 2xx non-HTML response.
  * Used for every upstream call, so the LLM always gets status, headers and body on failure.
  */
-export async function assertUsableResponse(response: Response, label: string, requestUrl: string, elapsedMs?: number): Promise<void> {
+export interface ResponseContext {
+  elapsedMs?: number | undefined;
+  /** The request's abort signal, so a body read while reporting is classified as a timeout. */
+  signal?: AbortSignal | undefined;
+  /**
+   * A body the caller already read (an empty-result page, say). Reusing it means the bytes are read
+   * once and any read failure is reported, instead of rebuilding a Response to read them again.
+   */
+  preview?: { bytes: Uint8Array; truncated: boolean; error?: LoreError } | undefined;
+}
+
+export async function assertUsableResponse(
+  response: Response,
+  label: string,
+  requestUrl: string,
+  context: ResponseContext = {}
+): Promise<void> {
   const finalUrl = response.url || requestUrl;
   const redirected = finalUrl !== requestUrl ? finalUrl : undefined;
+  const elapsedMs = context.elapsedMs;
+  const readBody = async () => context.preview ?? readPreview(response, ERROR_BODY_PREVIEW_BYTES, {
+    label, requestUrl, elapsedMs, signal: context.signal
+  });
 
   if (!response.ok) {
-    const body = await readPreview(response, ERROR_BODY_PREVIEW_BYTES);
+    const body = await readBody();
     const bodyIsHtml = looksLikeHtml(response, body.bytes);
     throw new LoreError(
       formatUpstreamReport({
@@ -324,7 +369,7 @@ export async function assertUsableResponse(response: Response, label: string, re
   // A 2xx HTML page where data was expected: usually an Anubis challenge.
   const contentType = response.headers.get("content-type") ?? "";
   if (/^\s*text\/html\b/i.test(contentType)) {
-    const body = await readPreview(response, ERROR_BODY_PREVIEW_BYTES);
+    const body = await readBody();
     throw new LoreError(
       formatUpstreamReport({
         kind: "upstream_blocked",
@@ -351,7 +396,7 @@ export async function checkedResponseBytes(
   elapsedMs?: number,
   signal?: AbortSignal
 ): Promise<Uint8Array> {
-  await assertUsableResponse(response, label, requestUrl, elapsedMs);
+  await assertUsableResponse(response, label, requestUrl, { elapsedMs, signal });
 
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maximumBytes) {

@@ -8,7 +8,8 @@ import {
   formatUpstreamReport,
   guardedStream,
   readPreview,
-  readStreamWithLimit
+  readStreamWithLimit,
+  type LoreResponse
 } from "./http";
 import { buildSearchQuery, type SearchFilters } from "./query";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
@@ -34,23 +35,56 @@ export interface SearchInput extends SearchFilters {
 /** lore answers an empty search with an HTML page that says so (HTTP 404 for a plain query). */
 const NO_RESULTS_RE = /No results found/i;
 
-/** Read an Atom response, keeping only the first `maxEntries` entries and short snippets. */
+/** How much of an HTML answer is examined for that "No results found" page. */
+const NO_RESULTS_PREVIEW_BYTES = 16_384;
+
+/**
+ * Decide whether a search response is the "No results found" page, and otherwise hand it to the
+ * usual status/HTML checks. lore answers an empty search with HTML, so the body is read once here
+ * and that same preview is what the error report shows - a Response used to be rebuilt from it,
+ * which lost the body (and any read failure) for everything downstream.
+ */
+async function assertSearchResponse(upstream: LoreResponse, requestUrl: string): Promise<"empty" | "atom"> {
+  const response = upstream.response;
+  const contentType = response.headers.get("content-type") ?? "";
+  const looksHtml = /^\s*text\/html\b/i.test(contentType);
+  if (!looksHtml || (response.status !== 404 && !response.ok)) {
+    await assertUsableResponse(response, "lore search", requestUrl, {
+      elapsedMs: upstream.elapsedMs,
+      signal: upstream.signal
+    });
+    return "atom";
+  }
+
+  const preview = await readPreview(response, NO_RESULTS_PREVIEW_BYTES, {
+    label: "lore search",
+    requestUrl,
+    elapsedMs: upstream.elapsedMs,
+    signal: upstream.signal
+  });
+  if (!preview.error && NO_RESULTS_RE.test(new TextDecoder("utf-8", { fatal: false }).decode(preview.bytes))) {
+    return "empty";
+  }
+  // Not the empty-result page: let the usual checks describe it, with the preview we already have.
+  await assertUsableResponse(response, "lore search", requestUrl, {
+    elapsedMs: upstream.elapsedMs,
+    signal: upstream.signal,
+    preview
+  });
+  return "atom";
+}
+
+/**
+ * Read an Atom response, keeping only the first `maxEntries` entries and short snippets. The
+ * response has already passed `assertSearchResponse()`; this only reads the feed.
+ */
 async function readAtomEntries(
-  initial: Response,
+  response: Response,
   maxEntries: number,
   requestUrl: string,
   elapsedMs: number,
   signal?: AbortSignal
 ): Promise<string> {
-  let response = initial;
-  const isHtml = /text\/html/i.test(response.headers.get("content-type") ?? "");
-  if (isHtml && (response.status === 404 || response.ok)) {
-    const preview = await readPreview(response, 16_384);
-    if (NO_RESULTS_RE.test(new TextDecoder("utf-8", { fatal: false }).decode(preview.bytes))) return "";
-    // Not an empty-result page: rebuild the response so the usual error report can read it.
-    response = new Response(preview.bytes.slice().buffer as ArrayBuffer, { status: response.status, statusText: response.statusText, headers: response.headers });
-  }
-  await assertUsableResponse(response, "lore search", requestUrl, elapsedMs);
   const body = response.body;
   if (!body) throw new LoreError("lore search: response body is empty", { kind: "upstream_unavailable" });
   // Read the feed through the same guard as every other body: a search whose results stop arriving
@@ -100,6 +134,7 @@ async function fetchSearchEntries(list: string, query: string, offset: number, l
 
   const upstream = await fetchLoreResponse(url, "application/atom+xml, application/xml;q=0.9, */*;q=0.1");
   try {
+    if (await assertSearchResponse(upstream, url.toString()) === "empty") return [];
     const xml = await readAtomEntries(upstream.response, limit, url.toString(), upstream.elapsedMs, upstream.signal);
     try {
       // An offset past the last result is an empty feed: "</feed>" alone, or nothing for an empty page.
@@ -216,7 +251,10 @@ async function fetchThreadStream(messageId: string): Promise<{ stream: ReadableS
   const upstream = await fetchLoreResponse(url, "application/gzip, application/octet-stream;q=0.9, */*;q=0.1");
   const response = upstream.response;
   try {
-    await assertUsableResponse(response, "lore thread", url.toString(), upstream.elapsedMs);
+    await assertUsableResponse(response, "lore thread", url.toString(), {
+      elapsedMs: upstream.elapsedMs,
+      signal: upstream.signal
+    });
     if (!response.body) throw new LoreError("lore thread: response body is empty", { kind: "upstream_unavailable" });
 
     const contentLength = Number(response.headers.get("content-length"));
