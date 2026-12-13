@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { assertUsableResponse, formatUpstreamReport, hintForStatus, readPreview } from "../src/lore/http";
+import { describe, expect, it } from "./harness.ts";
+import { assertUsableResponse, formatUpstreamReport, hintForStatus, readPreview } from "../src/lore/http.ts";
 
 async function failureText(response: Response, requestUrl = "https://lore.kernel.org/all/x/raw"): Promise<string> {
   try {

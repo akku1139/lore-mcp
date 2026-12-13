@@ -1,8 +1,8 @@
 import { gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchRawMessage, loadThreadPage, searchLore } from "../src/lore/client";
-import { REQUEST_TIMEOUT_MS } from "../src/lore/limits";
-import { LoreError } from "../src/lore/types";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { fetchRawMessage, loadThreadPage, searchLore } from "../src/lore/client.ts";
+import { REQUEST_TIMEOUT_MS } from "../src/lore/limits.ts";
+import { LoreError } from "../src/lore/types.ts";
 
 const encoder = new TextEncoder();
 

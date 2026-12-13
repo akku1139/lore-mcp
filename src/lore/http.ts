@@ -1,5 +1,5 @@
-import { REQUEST_TIMEOUT_MS, USER_AGENT } from "./limits";
-import { LoreError, type LoreErrorKind } from "./types";
+import { REQUEST_TIMEOUT_MS, USER_AGENT } from "./limits.ts";
+import { LoreError, type LoreErrorKind } from "./types.ts";
 
 /** How much of an upstream response body is included in an error report. */
 export const ERROR_BODY_PREVIEW_BYTES = 4_096;

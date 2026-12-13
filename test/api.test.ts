@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import worker from "../src/index";
+import { describe, expect, it } from "./harness.ts";
+import worker from "../src/index.ts";
 
 const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as never;
 const env = { MCP_AUTH_TOKEN: "" };

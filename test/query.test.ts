@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { buildSearchQuery } from "../src/lore/query";
+import { describe, expect, it } from "./harness.ts";
+import { buildSearchQuery } from "../src/lore/query.ts";
 
 describe("structured search filters", () => {
   it("maps each filter to its public-inbox prefix", () => {

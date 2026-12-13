@@ -1,7 +1,7 @@
 import PostalMime from "postal-mime";
-import { MAX_MESSAGE_BODY_CHARS, MAX_RAW_CHARS } from "./limits";
-import { normalizeMboxChunk } from "./mbox";
-import type { BodyDecoding, ParsedLoreMessage } from "./types";
+import { MAX_MESSAGE_BODY_CHARS, MAX_RAW_CHARS } from "./limits.ts";
+import { normalizeMboxChunk } from "./mbox.ts";
+import type { BodyDecoding, ParsedLoreMessage } from "./types.ts";
 
 interface AddressLike {
   name?: string;

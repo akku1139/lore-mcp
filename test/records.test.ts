@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { parseSubject, recordOf, referencesOf, trailersOf } from "../src/lore/records";
-import { looksLikeBareBase64 } from "../src/lore/email";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { describe, expect, it } from "./harness.ts";
+import { parseSubject, recordOf, referencesOf, trailersOf } from "../src/lore/records.ts";
+import { looksLikeBareBase64 } from "../src/lore/email.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 
 const msg = (id: string, from: [string, string], subject: string, body: string, inReplyTo: string | null = null): ParsedLoreMessage => ({

@@ -1,16 +1,16 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { fetchRawMessage, loadThreadPage, loadThreadRecords, searchLore } from "./lore/client";
-import { parseLoreMessage } from "./lore/email";
-import { groupedSearchResult } from "./lore/group";
-import { validateListName } from "./lore/message-id";
-import type { ThreadRecord } from "./lore/records";
-import { patchStatusResult, seriesResult, summaryResult } from "./lore/analysis";
-import { patchStatusesOf } from "./lore/status";
-import { summarizeThread } from "./lore/summary";
-import { THREAD_DEFAULTS } from "./lore/thread";
-import { MAX_MESSAGE_BODY_CHARS } from "./lore/limits";
-import { LoreError } from "./lore/types";
+import { fetchRawMessage, loadThreadPage, loadThreadRecords, searchLore } from "./lore/client.ts";
+import { parseLoreMessage } from "./lore/email.ts";
+import { groupedSearchResult } from "./lore/group.ts";
+import { validateListName } from "./lore/message-id.ts";
+import type { ThreadRecord } from "./lore/records.ts";
+import { patchStatusResult, seriesResult, summaryResult } from "./lore/analysis.ts";
+import { patchStatusesOf } from "./lore/status.ts";
+import { summarizeThread } from "./lore/summary.ts";
+import { THREAD_DEFAULTS } from "./lore/thread.ts";
+import { MAX_MESSAGE_BODY_CHARS } from "./lore/limits.ts";
+import { LoreError } from "./lore/types.ts";
 
 function toolError(error: unknown) {
   // Upstream reports already start with "lore.kernel.org:"; other errors get the prefix here.

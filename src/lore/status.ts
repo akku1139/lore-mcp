@@ -1,5 +1,5 @@
-import type { SeriesResult, PatchView } from "./series";
-import { parseSubject, type ThreadRecord, type Trailer, type VerdictHit } from "./records";
+import type { SeriesResult, PatchView } from "./series.ts";
+import { parseSubject, type ThreadRecord, type Trailer, type VerdictHit } from "./records.ts";
 
 export type PatchState =
   | "applied"

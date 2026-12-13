@@ -1,5 +1,5 @@
-import { MAX_RAW_BYTES } from "./limits";
-import { LoreError } from "./types";
+import { MAX_RAW_BYTES } from "./limits.ts";
+import { LoreError } from "./types.ts";
 
 const SEPARATOR = new TextEncoder().encode("From mboxrd@z ");
 const NEWLINE = 0x0a;

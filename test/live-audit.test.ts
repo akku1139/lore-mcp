@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadThreadPage, loadThreadRecords } from "../src/lore/client";
-import { recordOf } from "../src/lore/records";
-import { buildSeries } from "../src/lore/series";
-import { patchStatusesOf } from "../src/lore/status";
-import { summarizeThread } from "../src/lore/summary";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { loadThreadPage, loadThreadRecords } from "../src/lore/client.ts";
+import { recordOf } from "../src/lore/records.ts";
+import { buildSeries } from "../src/lore/series.ts";
+import { patchStatusesOf } from "../src/lore/status.ts";
+import { summarizeThread } from "../src/lore/summary.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 const encoder = new TextEncoder();
 afterEach(() => vi.unstubAllGlobals());

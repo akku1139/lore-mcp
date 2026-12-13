@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { searchLore } from "../src/lore/client";
-import { isRelayCopy, messageIdKey } from "../src/lore/identity";
-import type { LoreSearchItem } from "../src/lore/types";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { searchLore } from "../src/lore/client.ts";
+import { isRelayCopy, messageIdKey } from "../src/lore/identity.ts";
+import type { LoreSearchItem } from "../src/lore/types.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 

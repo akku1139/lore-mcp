@@ -1,5 +1,5 @@
-import { LORE_ORIGIN } from "./limits";
-import { LoreError } from "./types";
+import { LORE_ORIGIN } from "./limits.ts";
+import { LoreError } from "./types.ts";
 
 const LIST_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 const CONTROL_RE = /[\u0000-\u0020\u007f]/;

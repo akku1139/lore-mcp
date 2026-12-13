@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { groupBySubject } from "../src/lore/group";
-import type { LoreSearchItem } from "../src/lore/types";
+import { describe, expect, it } from "./harness.ts";
+import { groupBySubject } from "../src/lore/group.ts";
+import type { LoreSearchItem } from "../src/lore/types.ts";
 
 const item = (subject: string, id: string, updated: string): LoreSearchItem => ({
   subject, author: "a", email: "a@x", updated, link: `https://lore.kernel.org/all/${id}/`, id, message_id: id, snippet: ""
@@ -25,7 +25,7 @@ describe("search grouping by normalized subject", () => {
 
 describe("lore_search grouping shape", () => {
   it("adds groups (not threads) and names the grouping honestly", async () => {
-    const { groupedSearchResult, GROUPING_NOTE } = await import("../src/lore/group");
+    const { groupedSearchResult, GROUPING_NOTE } = await import("../src/lore/group.ts");
     const result = groupedSearchResult({
       list: "linux-mediatek", query: "clk", offset: 0, limit: 10, total: null, count: 2,
       has_more: false, next_offset: null, duplicates_removed: 0,

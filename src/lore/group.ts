@@ -1,5 +1,5 @@
-import type { LoreSearchItem, LoreSearchResult } from "./types";
-import { parseSubject } from "./records";
+import type { LoreSearchItem, LoreSearchResult } from "./types.ts";
+import { parseSubject } from "./records.ts";
 
 /** Says what `groups` is, in words a caller can repeat to a user without over-claiming. */
 export const GROUPING_NOTE =

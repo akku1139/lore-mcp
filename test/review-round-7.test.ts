@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { recordOf, type ThreadRecord } from "../src/lore/records";
-import { patchStatusResult, seriesResult } from "../src/lore/analysis";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { describe, expect, it } from "./harness.ts";
+import { recordOf, type ThreadRecord } from "../src/lore/records.ts";
+import { patchStatusResult, seriesResult } from "../src/lore/analysis.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 const msg = (id: string, subject: string, body: string, inReplyTo: string | null = null, refs: string | null = null): ParsedLoreMessage => ({
   message_id: `<${id}>`, subject, from: { name: "Dev", address: "dev@x" }, sender: null, to: [], cc: [],

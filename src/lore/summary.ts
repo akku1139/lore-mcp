@@ -1,7 +1,7 @@
-import type { ThreadRecord } from "./records";
-import { parseSubject } from "./records";
-import type { SeriesResult } from "./series";
-import type { PatchStatus } from "./status";
+import type { ThreadRecord } from "./records.ts";
+import { parseSubject } from "./records.ts";
+import type { SeriesResult } from "./series.ts";
+import type { PatchStatus } from "./status.ts";
 
 export const SUMMARY_LIMITS = { timeline: 200, participants: 50, decisions: 50, questions: 30 } as const;
 

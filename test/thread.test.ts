@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { buildThreadPage, decodeCursor, stripDiff, stripQuoted } from "../src/lore/thread";
-import { threadFixture } from "./fixtures";
+import { describe, expect, it } from "./harness.ts";
+import { buildThreadPage, decodeCursor, stripDiff, stripQuoted } from "../src/lore/thread.ts";
+import { threadFixture } from "./fixtures.ts";
 
 const base = { bodyMode: "preview" as const, includeQuoted: false, includeDiff: false, offset: 0, limit: 10 };
 

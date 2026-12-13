@@ -1,4 +1,4 @@
-import type { SubjectGroup } from "./group";
+import type { SubjectGroup } from "./group.ts";
 
 export interface LoreSearchItem {
   subject: string;

@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { recordOf } from "../src/lore/records";
-import { buildSeries } from "../src/lore/series";
-import { threadFixture } from "./fixtures";
+import { describe, expect, it } from "./harness.ts";
+import { recordOf } from "../src/lore/records.ts";
+import { buildSeries } from "../src/lore/series.ts";
+import { threadFixture } from "./fixtures.ts";
 
 describe("19-patch series with replies to [PATCH v1 02/19] (real thread)", () => {
   it("reports whether the duplicate-posting warning is real", async () => {

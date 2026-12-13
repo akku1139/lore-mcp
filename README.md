@@ -32,13 +32,17 @@ These are application-level guardrails, not a substitute for testing against unu
 
 ## Setup
 
-Requires Node.js 22+ and pnpm.
+Requires Node.js 24+ and pnpm.
 
 ```sh
 pnpm install
 pnpm typecheck
-pnpm test
+pnpm test     # node --test test/*
 ```
+
+The tests run on Node's built-in runner against the TypeScript sources directly (Node strips the
+types; there is no test framework and no build step), so a test file imports `./harness.ts` for the
+few helpers the runner does not have: `expect` (over `node:assert`) and global stubs.
 
 Run locally:
 

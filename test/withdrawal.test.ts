@@ -1,11 +1,11 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import { recordOf } from "../src/lore/records";
-import { buildSeries } from "../src/lore/series";
-import { patchStatusesOf } from "../src/lore/status";
-import { summarizeThread } from "../src/lore/summary";
-import type { ParsedLoreMessage } from "../src/lore/types";
-import { fixture, threadFixture } from "./fixtures";
-import { loadThreadPage, loadThreadRecords } from "../src/lore/client";
+import { beforeAll, describe, expect, it, vi } from "./harness.ts";
+import { recordOf } from "../src/lore/records.ts";
+import { buildSeries } from "../src/lore/series.ts";
+import { patchStatusesOf } from "../src/lore/status.ts";
+import { summarizeThread } from "../src/lore/summary.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
+import { fixture, threadFixture } from "./fixtures.ts";
+import { loadThreadPage, loadThreadRecords } from "../src/lore/client.ts";
 
 /**
  * The uprobes/x86 ENDBR series (lore.kernel.org), whose withdrawal mail was not read as a

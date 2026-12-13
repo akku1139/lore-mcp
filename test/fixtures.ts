@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { parseThreadMessage } from "../src/lore/email";
-import { splitMboxrd } from "../src/lore/mbox";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { parseThreadMessage } from "../src/lore/email.ts";
+import { splitMboxrd } from "../src/lore/mbox.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 export function fixture(name: string): Uint8Array {
   return new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));

@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { diffMask, isDiffLine, recordOf, type ThreadRecord } from "../src/lore/records";
-import { isDiffStart } from "../src/lore/diff";
-import { buildThreadPage, stripDiff } from "../src/lore/thread";
-import { patchStatusResult } from "../src/lore/analysis";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { describe, expect, it } from "./harness.ts";
+import { diffMask, isDiffLine, recordOf, type ThreadRecord } from "../src/lore/records.ts";
+import { isDiffStart } from "../src/lore/diff.ts";
+import { buildThreadPage, stripDiff } from "../src/lore/thread.ts";
+import { patchStatusResult } from "../src/lore/analysis.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 import { readFileSync } from "node:fs";
 
 /** A fixture captured from real git output (see the test below for how each was made). */

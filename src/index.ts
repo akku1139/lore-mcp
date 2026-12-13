@@ -1,5 +1,5 @@
 import { createMcpHandler, type StatelessMcpHandler } from "agents/mcp/server";
-import { createServer } from "./server";
+import { createServer } from "./server.ts";
 
 interface Env {
   MCP_AUTH_TOKEN: string;

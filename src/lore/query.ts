@@ -1,4 +1,4 @@
-import { LoreError } from "./types";
+import { LoreError } from "./types.ts";
 
 /**
  * Structured filters mapped to public-inbox Xapian prefixes (verified against real data):

@@ -1,6 +1,6 @@
-import type { LoreSearchItem } from "./types";
-import { normalizeMessageId } from "./message-id";
-import { parseXml, xmlArray, xmlAttribute, xmlChild, xmlString } from "./xml";
+import type { LoreSearchItem } from "./types.ts";
+import { normalizeMessageId } from "./message-id.ts";
+import { parseXml, xmlArray, xmlAttribute, xmlChild, xmlString } from "./xml.ts";
 
 export interface AtomFeed {
   total: number | null;

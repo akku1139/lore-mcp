@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { searchLore } from "../src/lore/client";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { searchLore } from "../src/lore/client.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 

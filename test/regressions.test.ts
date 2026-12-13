@@ -1,12 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "./harness.ts";
 import { gzipSync } from "node:zlib";
-import { recordOf } from "../src/lore/records";
-import { buildSeries } from "../src/lore/series";
-import { patchStatusesOf } from "../src/lore/status";
-import { summarizeThread } from "../src/lore/summary";
-import { MboxScanner, iterateMboxStream } from "../src/lore/mbox-stream";
-import { threadFixture } from "./fixtures";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { recordOf } from "../src/lore/records.ts";
+import { buildSeries } from "../src/lore/series.ts";
+import { patchStatusesOf } from "../src/lore/status.ts";
+import { summarizeThread } from "../src/lore/summary.ts";
+import { MboxScanner, iterateMboxStream } from "../src/lore/mbox-stream.ts";
+import { threadFixture } from "./fixtures.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 const msg = (id: string, from: [string, string], subject: string, body: string, inReplyTo: string | null = null): ParsedLoreMessage => ({
   message_id: `<${id}>`, subject, from: { name: from[0], address: from[1] }, sender: null, to: [], cc: [],
@@ -128,7 +128,7 @@ describe("applied notice lists", () => {
 });
 
 describe("large mailbox", () => {
-  it("streams a mailbox whose decompressed size is over 8 MiB without holding it all", async () => {
+  it("streams a mailbox whose decompressed size is over 8 MiB without holding it all", { timeout: 60_000 }, async () => {
     // ~9 MiB of mbox: 90 messages of ~100 KiB of pseudo-random text, so the gzip stays large too.
     const parts: string[] = [];
     let seed = 12345;
@@ -163,7 +163,7 @@ describe("large mailbox", () => {
     expect(count).toBe(90);
     expect(kept).toBeGreaterThan(0);
     void MboxScanner;
-  }, 60_000);
+  });
 });
 
 describe("CCF partial application on real data", () => {

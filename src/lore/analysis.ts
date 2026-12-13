@@ -1,9 +1,9 @@
-import { LoreError } from "./types";
-import { parseSubject } from "./records";
-import type { ThreadRecord } from "./records";
-import { buildSeries, type SeriesResult } from "./series";
-import { patchStatusesOf, type PatchStatus, type StatusEvidence } from "./status";
-import { summarizeThread, type ThreadSummary } from "./summary";
+import { LoreError } from "./types.ts";
+import { parseSubject } from "./records.ts";
+import type { ThreadRecord } from "./records.ts";
+import { buildSeries, type SeriesResult } from "./series.ts";
+import { patchStatusesOf, type PatchStatus, type StatusEvidence } from "./status.ts";
+import { summarizeThread, type ThreadSummary } from "./summary.ts";
 
 /**
  * The tool-level composition: every function here takes the thread records and a Message-ID and returns

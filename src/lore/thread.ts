@@ -1,7 +1,7 @@
-import { diffMask } from "./diff";
-import { MAX_MESSAGE_BODY_CHARS } from "./limits";
-import type { BodyDecoding, ParsedLoreMessage } from "./types";
-import { LoreError } from "./types";
+import { diffMask } from "./diff.ts";
+import { MAX_MESSAGE_BODY_CHARS } from "./limits.ts";
+import type { BodyDecoding, ParsedLoreMessage } from "./types.ts";
+import { LoreError } from "./types.ts";
 
 export const BODY_MODES = ["headers", "preview", "full"] as const;
 export type BodyMode = (typeof BODY_MODES)[number];

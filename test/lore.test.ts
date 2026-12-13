@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { parseAtomFeed } from "../src/lore/atom";
-import { normalizeMessageId, validateListName } from "../src/lore/message-id";
-import { splitMboxrd, unescapeMboxrd } from "../src/lore/mbox";
+import { describe, expect, it } from "./harness.ts";
+import { parseAtomFeed } from "../src/lore/atom.ts";
+import { normalizeMessageId, validateListName } from "../src/lore/message-id.ts";
+import { splitMboxrd, unescapeMboxrd } from "../src/lore/mbox.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

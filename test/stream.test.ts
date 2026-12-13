@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "./harness.ts";
 import { gunzipSync } from "node:zlib";
-import { MboxScanner, iterateMboxStream } from "../src/lore/mbox-stream";
-import { splitMboxrd } from "../src/lore/mbox";
-import { assembleThreadPage, buildThreadPage, threadWindow, type ThreadRequest } from "../src/lore/thread";
-import { parseThreadMessage } from "../src/lore/email";
-import { fixture, threadFixture } from "./fixtures";
+import { MboxScanner, iterateMboxStream } from "../src/lore/mbox-stream.ts";
+import { splitMboxrd } from "../src/lore/mbox.ts";
+import { assembleThreadPage, buildThreadPage, threadWindow, type ThreadRequest } from "../src/lore/thread.ts";
+import { parseThreadMessage } from "../src/lore/email.ts";
+import { fixture, threadFixture } from "./fixtures.ts";
 
 const FIXTURES = ["ccf-35-patch.mbox.gz", "powervr-sgx-v1.mbox.gz", "rnull-spdx.mbox.gz", "rtw88-smartchip.mbox.gz"];
 

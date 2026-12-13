@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadThreadPage } from "../src/lore/client";
-import { parseBodyChars, type ThreadRequest } from "../src/lore/thread";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { loadThreadPage } from "../src/lore/client.ts";
+import { parseBodyChars, type ThreadRequest } from "../src/lore/thread.ts";
 
 const encoder = new TextEncoder();
 afterEach(() => vi.unstubAllGlobals());

@@ -1,10 +1,10 @@
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchRawMessage } from "../src/lore/client";
-import { parseLoreMessage } from "../src/lore/email";
-import { splitMboxrd, stripMboxEnvelope } from "../src/lore/mbox";
-import type { ParsedLoreMessage } from "../src/lore/types";
-import { fixture } from "./fixtures";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { fetchRawMessage } from "../src/lore/client.ts";
+import { parseLoreMessage } from "../src/lore/email.ts";
+import { splitMboxrd, stripMboxEnvelope } from "../src/lore/mbox.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
+import { fixture } from "./fixtures.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { AtomReducer, parseAtomFeed, reduceAtomXml } from "../src/lore/atom";
-import { fixture } from "./fixtures";
+import { describe, expect, it } from "./harness.ts";
+import { AtomReducer, parseAtomFeed, reduceAtomXml } from "../src/lore/atom.ts";
+import { fixture } from "./fixtures.ts";
 
 const td = new TextDecoder();
 

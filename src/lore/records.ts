@@ -1,5 +1,5 @@
-import type { ParsedLoreMessage } from "./types";
-import { diffMask, isHunkHeader } from "./diff";
+import type { ParsedLoreMessage } from "./types.ts";
+import { diffMask, isHunkHeader } from "./diff.ts";
 
 // Re-exported for callers that ask the status scan which lines are a diff.
 export { diffMask };

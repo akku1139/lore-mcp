@@ -1,5 +1,5 @@
-import { LORE_ORIGIN, MAX_RAW_BYTES } from "./limits";
-import { AtomReducer, parseAtomFeed } from "./atom";
+import { LORE_ORIGIN, MAX_RAW_BYTES } from "./limits.ts";
+import { AtomReducer, parseAtomFeed } from "./atom.ts";
 import {
   assertUsableResponse,
   checkedResponseBytes,
@@ -10,18 +10,18 @@ import {
   readPreview,
   readStreamWithLimit,
   type LoreResponse
-} from "./http";
-import { buildSearchQuery, type SearchFilters } from "./query";
-import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
-import { firstMessageId, firstSubject } from "./email";
-import { isRelayCopy, messageIdKey } from "./identity";
-import type { ParsedLoreMessage, LoreSearchItem, LoreSearchResult } from "./types";
-import { LoreError } from "./types";
-import { iterateMboxStream } from "./mbox-stream";
-import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest, type ThreadWindow } from "./thread";
-import { normalizeMid, parseSubject, recordOf, type ThreadRecord } from "./records";
-import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
-import { parseLoreMessage, recoverHeaderFields } from "./email";
+} from "./http.ts";
+import { buildSearchQuery, type SearchFilters } from "./query.ts";
+import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id.ts";
+import { firstMessageId, firstSubject } from "./email.ts";
+import { isRelayCopy, messageIdKey } from "./identity.ts";
+import type { ParsedLoreMessage, LoreSearchItem, LoreSearchResult } from "./types.ts";
+import { LoreError } from "./types.ts";
+import { iterateMboxStream } from "./mbox-stream.ts";
+import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest, type ThreadWindow } from "./thread.ts";
+import { normalizeMid, parseSubject, recordOf, type ThreadRecord } from "./records.ts";
+import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits.ts";
+import { parseLoreMessage, recoverHeaderFields } from "./email.ts";
 
 /** Upper bound on bytes read from one Atom search response. Entries beyond the page are never read. */
 export const MAX_ATOM_STREAM_BYTES = 32 * 1024 * 1024;

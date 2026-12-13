@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { normalizeMid, recordOf } from "../src/lore/records";
-import { buildSeries } from "../src/lore/series";
-import { patchStatusesOf } from "../src/lore/status";
-import { summarizeThread } from "../src/lore/summary";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { describe, expect, it } from "./harness.ts";
+import { normalizeMid, recordOf } from "../src/lore/records.ts";
+import { buildSeries } from "../src/lore/series.ts";
+import { patchStatusesOf } from "../src/lore/status.ts";
+import { summarizeThread } from "../src/lore/summary.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 const msg = (id: string, subject: string, body: string, inReplyTo: string | null = null, refs: string | null = null): ParsedLoreMessage => ({
   message_id: `<${id}>`, subject, from: { name: "Dev", address: "dev@x" }, sender: null, to: [], cc: [],

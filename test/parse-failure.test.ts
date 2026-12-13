@@ -1,8 +1,8 @@
 import { gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadThreadPage, loadThreadRecords } from "../src/lore/client";
-import { recoverHeaderFields } from "../src/lore/email";
-import { buildSeries } from "../src/lore/series";
+import { afterEach, describe, expect, it, vi } from "./harness.ts";
+import { loadThreadPage, loadThreadRecords } from "../src/lore/client.ts";
+import { recoverHeaderFields } from "../src/lore/email.ts";
+import { buildSeries } from "../src/lore/series.ts";
 
 const encoder = new TextEncoder();
 afterEach(() => vi.unstubAllGlobals());

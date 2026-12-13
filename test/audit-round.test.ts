@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { recordOf, type ThreadRecord } from "../src/lore/records";
-import { patchStatusResult, summaryResult } from "../src/lore/analysis";
-import { decodeCursor, encodeCursor } from "../src/lore/thread";
-import type { ParsedLoreMessage } from "../src/lore/types";
+import { describe, expect, it } from "./harness.ts";
+import { recordOf, type ThreadRecord } from "../src/lore/records.ts";
+import { patchStatusResult, summaryResult } from "../src/lore/analysis.ts";
+import { decodeCursor, encodeCursor } from "../src/lore/thread.ts";
+import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
 const msg = (id: string, subject: string, body: string, inReplyTo: string | null = null, refs: string | null = null, date: string | null = null): ParsedLoreMessage => ({
   message_id: `<${id}>`, subject, from: { name: "Rev", address: "rev@x" }, sender: null, to: [], cc: [],

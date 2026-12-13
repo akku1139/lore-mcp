@@ -1,4 +1,4 @@
-import type { ThreadRecord, Trailer } from "./records";
+import type { ThreadRecord, Trailer } from "./records.ts";
 
 export interface PatchView {
   /** null when the subject has no n/m numbering. */
