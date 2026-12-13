@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchLore } from "../src/lore/client";
-import { dedupeByIdentity, isRelayCopy, messageIdKey } from "../src/lore/identity";
+import { isRelayCopy, messageIdKey } from "../src/lore/identity";
 import type { LoreSearchItem } from "../src/lore/types";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,11 +32,19 @@ function atomFeed(items: LoreSearchItem[]): string {
   return `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">${entries}</feed>`;
 }
 
-function stubFeed(items: LoreSearchItem[]): void {
-  const xml = atomFeed(items);
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(xml, {
-    status: 200, headers: { "content-type": "application/atom+xml" }
-  })));
+/** Serves the feed the way lore does: `o` is the offset, `l` the page size. */
+function stubFeed(items: LoreSearchItem[]): { calls: number[] } {
+  const calls: number[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = new URL(String(input));
+    const offset = Number(url.searchParams.get("o") ?? "0");
+    const limit = Number(url.searchParams.get("l") ?? "10");
+    calls.push(offset);
+    const page = items.slice(offset, offset + limit);
+    const xml = page.length === 0 ? "</feed>" : atomFeed(page);
+    return new Response(xml, { status: 200, headers: { "content-type": "application/atom+xml" } });
+  }));
+  return { calls };
 }
 
 describe("one mail, two inboxes", () => {
@@ -58,10 +66,26 @@ describe("one mail, two inboxes", () => {
   });
 
   it("keeps the author's copy even when the relay's came second", async () => {
-    stubFeed([relayCopy, authorCopy]);
+    stubFeed([authorCopy, relayCopy]);
     const result = await searchLore({ list: "all", query: MID, limit: 10, offset: 0 });
     expect(result.items).toHaveLength(1);
     expect(result.items[0]!.email).toBe("dormancygrace@gmail.com");
+    expect(result.duplicates_removed).toBe(1);
+  });
+
+  it("does not hand a copy back on the next page when limit is 1", async () => {
+    // The reported case: with limit=1 the first call returns the relay copy and the second the
+    // author's copy of the same mail. The scan has to read past its quota to merge them.
+    stubFeed([relayCopy, authorCopy, entry({ message_id: "next@example.com", subject: "another mail" })]);
+    const first = await searchLore({ list: "all", query: MID, limit: 1, offset: 0 });
+    expect(first.items).toHaveLength(1);
+    expect(first.items[0]!.email).toBe("dormancygrace@gmail.com");
+    expect(first.duplicates_removed).toBe(1);
+    expect(first.next_offset).toBe(2);
+
+    const second = await searchLore({ list: "all", query: MID, limit: 1, offset: first.next_offset! });
+    expect(second.items.map((item) => item.message_id)).toEqual(["next@example.com"]);
+    expect(second.duplicates_removed).toBe(0);
   });
 
   it("marks the entry as a relay copy when it is the only copy there is", async () => {
@@ -71,13 +95,25 @@ describe("one mail, two inboxes", () => {
     expect(result.items[0]).toMatchObject({ email: "devnull+dormancygrace.gmail.com@kernel.org", relay: true });
   });
 
-  it("still reports more results when lore filled the page before de-duplicating", async () => {
+  it("reads past the page to fill it with distinct messages", async () => {
+    stubFeed([
+      entry({ message_id: "a@example.com" }), entry({ message_id: "a@example.com" }),
+      entry({ message_id: "b@example.com" }), entry({ message_id: "c@example.com" })
+    ]);
+    const result = await searchLore({ list: "all", query: "x", limit: 2, offset: 0 });
+    expect(result.items.map((item) => item.message_id)).toEqual(["a@example.com", "b@example.com"]);
+    expect(result.duplicates_removed).toBe(1);
+    expect(result.has_more).toBe(true);
+    expect(result.next_offset).toBe(3); // the next call starts at "c", not at a copy of "a"
+  });
+
+  it("says there is nothing more once lore returns a short page", async () => {
     stubFeed([entry({ message_id: "a@example.com" }), entry({ message_id: "a@example.com" }), entry({ message_id: "b@example.com" })]);
     const result = await searchLore({ list: "all", query: "x", limit: 3, offset: 0 });
     expect(result.count).toBe(2);
     expect(result.duplicates_removed).toBe(1);
-    expect(result.has_more).toBe(true);
-    expect(result.next_offset).toBe(3);
+    expect(result.has_more).toBe(false);
+    expect(result.next_offset).toBeNull();
   });
 
   it("does not merge two different messages that share a subject", async () => {
@@ -92,6 +128,7 @@ describe("the identity helpers", () => {
   it("uses the Message-ID without its angle brackets, keeping case", () => {
     expect(messageIdKey("<AbC@example.com>")).toBe("AbC@example.com");
     expect(messageIdKey("  <a@b>  ")).toBe("a@b");
+    expect(messageIdKey("<a@b> (Someone's message of \"Mon, 9 Mar 2026\")")).toBe("a@b");
     expect(messageIdKey("")).toBeNull();
     expect(messageIdKey(null)).toBeNull();
   });
@@ -101,15 +138,5 @@ describe("the identity helpers", () => {
     expect(isRelayCopy({ author: "Gleb Pesin", email: "devnull+x@kernel.org" })).toBe(true);
     expect(isRelayCopy({ author: "Gleb Pesin via B4 Relay", email: "g@example.com" })).toBe(true);
     expect(isRelayCopy({ author: "Gleb Pesin", email: "dormancygrace@gmail.com" })).toBe(false);
-  });
-
-  it("keeps entries without an identity and preserves order", () => {
-    const { items, removed } = dedupeByIdentity(
-      [{ id: null, name: "a" }, { id: "x", name: "b" }, { id: null, name: "c" }],
-      (item) => item.id,
-      () => false
-    );
-    expect(items.map((item) => item.name)).toEqual(["a", "b", "c"]);
-    expect(removed).toBe(0);
   });
 });

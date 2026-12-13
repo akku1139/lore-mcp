@@ -13,8 +13,8 @@ import {
 import { buildSearchQuery, type SearchFilters } from "./query";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
 import { firstMessageId } from "./email";
-import { dedupeByIdentity, isRelayCopy, messageIdKey } from "./identity";
-import type { ParsedLoreMessage, LoreSearchResult } from "./types";
+import { isRelayCopy, messageIdKey } from "./identity";
+import type { ParsedLoreMessage, LoreSearchItem, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
 import { iterateMboxStream } from "./mbox-stream";
 import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
@@ -84,24 +84,27 @@ async function readAtomEntries(
   return reducer.finish();
 }
 
-export async function searchLore(input: SearchInput): Promise<LoreSearchResult> {
-  const list = validateListName(input.list);
-  const query = buildSearchQuery(input);
+/** lore's own per-request cap for an Atom page. */
+const ATOM_PAGE_MAX = 20;
 
+/** Upstream requests one search call may make while filling a page with distinct messages. */
+const MAX_SEARCH_SCAN_REQUESTS = 8;
+
+/** Fetch one Atom page and return its entries, with the usual error reports. */
+async function fetchSearchEntries(list: string, query: string, offset: number, limit: number): Promise<LoreSearchItem[]> {
   const url = new URL(`/${list}/`, LORE_ORIGIN);
   url.searchParams.set("x", "A");
   url.searchParams.set("q", query);
-  url.searchParams.set("l", String(input.limit));
-  if (input.offset > 0) url.searchParams.set("o", String(input.offset));
+  url.searchParams.set("l", String(limit));
+  if (offset > 0) url.searchParams.set("o", String(offset));
 
   const upstream = await fetchLoreResponse(url, "application/atom+xml, application/xml;q=0.9, */*;q=0.1");
-  let items;
   try {
-    const xml = await readAtomEntries(upstream.response, input.limit, url.toString(), upstream.elapsedMs, upstream.signal);
+    const xml = await readAtomEntries(upstream.response, limit, url.toString(), upstream.elapsedMs, upstream.signal);
     try {
       // An offset past the last result is an empty feed: "</feed>" alone, or nothing for an empty page.
       const trimmed = xml.trim();
-      items = trimmed === "" || trimmed === "</feed>" ? [] : parseAtomFeed(xml).items;
+      return trimmed === "" || trimmed === "</feed>" ? [] : parseAtomFeed(xml).items;
     } catch (error) {
       throw new LoreError(
         formatUpstreamReport({
@@ -121,29 +124,72 @@ export async function searchLore(input: SearchInput): Promise<LoreSearchResult> 
   } finally {
     upstream.cleanup();
   }
+}
 
-  // lore does not report a total for Atom feeds, so "a full page" is the only signal for more
-  // results. It is decided on the entries lore returned, before duplicates are dropped, because the
-  // next page starts after them.
-  const hasMore = items.length === input.limit;
-  const { items: unique, removed: duplicatesRemoved } = dedupeByIdentity(
-    items,
-    (item) => messageIdKey(item.message_id),
-    // Two copies of one mail (the relay's and the list's) differ only in the author: keep the one
-    // that names the author, so a search result does not report devnull+...@kernel.org as the poster.
-    (candidate, kept) => isRelayCopy(kept) && !isRelayCopy(candidate)
-  );
+export async function searchLore(input: SearchInput): Promise<LoreSearchResult> {
+  const list = validateListName(input.list);
+  const query = buildSearchQuery(input);
+
+  // lore indexes a mail once per inbox it reached, so one message can be two entries (the relay's
+  // copy and the author's). The scan therefore walks lore's order and keeps one entry per
+  // Message-ID: it reads past the end of the page when that is what it takes to fill `limit` with
+  // distinct messages, and it also swallows the copies that trail the last one it kept, so the next
+  // call (which continues after everything read) does not hand the same mail back.
+  const kept: LoreSearchItem[] = [];
+  const positions = new Map<string, number>();
+  let duplicatesRemoved = 0;
+  let cursor = input.offset;
+  let exhausted = false;
+  let quotaReached = false;
+
+  for (let request = 0; request < MAX_SEARCH_SCAN_REQUESTS; request += 1) {
+    const want = Math.min(ATOM_PAGE_MAX, Math.max(input.limit, kept.length + 1));
+    const items = await fetchSearchEntries(list, query, cursor, want);
+    if (items.length === 0) {
+      exhausted = true;
+      break;
+    }
+    let stop = false;
+    for (const item of items) {
+      const key = messageIdKey(item.message_id);
+      const at = key === null ? undefined : positions.get(key);
+      if (at !== undefined) {
+        // Another copy of a mail already taken: merge it, preferring the one that names the author.
+        duplicatesRemoved += 1;
+        if (isRelayCopy(kept[at]!) && !isRelayCopy(item)) kept[at] = item;
+        cursor += 1;
+        continue;
+      }
+      if (quotaReached) {
+        // The page is full: this is the first message the next call should see.
+        stop = true;
+        break;
+      }
+      if (key !== null) positions.set(key, kept.length);
+      kept.push(item);
+      cursor += 1;
+      if (kept.length === input.limit) quotaReached = true;
+    }
+    if (stop) break;
+    if (items.length < want) {
+      exhausted = true;
+      break;
+    }
+  }
+
+  const hasMore = !exhausted;
+
   return {
     list,
     query,
     offset: input.offset,
     limit: input.limit,
     total: null,
-    count: unique.length,
+    count: kept.length,
     has_more: hasMore,
-    next_offset: hasMore ? input.offset + input.limit : null,
+    next_offset: hasMore ? cursor : null,
     duplicates_removed: duplicatesRemoved,
-    items: unique.map((item) => (isRelayCopy(item) ? { ...item, relay: true } : item))
+    items: kept.map((item) => (isRelayCopy(item) ? { ...item, relay: true } : item))
   };
 }
 

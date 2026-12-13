@@ -14,46 +14,20 @@ const RELAY_EMAIL = /^devnull\+[^@]*@kernel\.org$/i;
 const RELAY_NAME = /\s+via\s+b4\s+relay$/i;
 
 /**
- * The identity of a mail: its Message-ID without the angle brackets. Case is kept: Message-IDs are
- * compared as they are written, and the copies of one mail carry the same string.
+ * The identity of a mail: the Message-ID token, the same one `normalizeMid()` reads from a header.
+ * A header value can carry comments around the token ("<id@host> (Someone's message of ...)"), and
+ * two copies of one mail must produce the same key, so the token is extracted rather than the whole
+ * value being stripped of angle brackets. Case is kept: the copies carry the same string.
  */
 export function messageIdKey(value: string | null | undefined): string | null {
   if (!value) return null;
-  const key = value.trim().replace(/^<+/, "").replace(/>+$/, "").trim();
-  return key.length > 0 ? key : null;
+  const token = /<([^<>\s]+@[^<>\s]+)>/.exec(value)?.[1]
+    ?? /([^\s<>()"',;]+@[^\s<>()"',;]+)/.exec(value)?.[1]
+    ?? value.trim().replace(/^<|>$/g, "").trim();
+  return token.length > 0 ? token : null;
 }
 
 /** True when this entry is a relay's copy of a mail rather than the author's own posting. */
 export function isRelayCopy(entry: { author: string; email: string }): boolean {
   return RELAY_EMAIL.test(entry.email) || RELAY_NAME.test(entry.author);
-}
-
-/**
- * Keep one entry per identity, preferring the copy that names the author. Entries without an
- * identity are always kept, and the order of first appearance is preserved.
- */
-export function dedupeByIdentity<T>(
-  items: T[],
-  keyOf: (item: T) => string | null,
-  prefer: (candidate: T, kept: T) => boolean
-): { items: T[]; removed: number } {
-  const at = new Map<string, number>();
-  const kept: T[] = [];
-  let removed = 0;
-  for (const item of items) {
-    const key = keyOf(item);
-    if (key === null) {
-      kept.push(item);
-      continue;
-    }
-    const existing = at.get(key);
-    if (existing === undefined) {
-      at.set(key, kept.length);
-      kept.push(item);
-      continue;
-    }
-    removed += 1;
-    if (prefer(item, kept[existing]!)) kept[existing] = item;
-  }
-  return { items: kept, removed };
 }
