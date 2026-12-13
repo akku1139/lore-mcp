@@ -125,6 +125,36 @@ describe("telling a withdrawal from a question about withdrawing", () => {
     expect(scopeOf("I have withdrawn this series in another reply.\n")).toBe("series");
   });
 
+  it("keeps an explicit patch scope even when the mail answers the cover", () => {
+    // The reviewer answers the cover (and references it), but says which patch is dropped.
+    const withdrawal = mail("w@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
+      "Please drop this patch; the other patch can continue.\n",
+      { inReplyTo: COVER, references: `<${COVER}>` });
+    const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "posted"]);
+    expect(report.series_states).toEqual([]);
+  });
+
+  it("does not invent a scope when the phrase names nothing", () => {
+    const withdrawal = mail("w2@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
+      "I am no longer pursuing this.\n", { inReplyTo: COVER });
+    const record = recordOf(0, withdrawal);
+    expect(record.verdicts[0]).toMatchObject({ verdict: "withdrawn" });
+    expect(record.verdicts[0]!.scope).toBeUndefined();
+    // It answers the cover, so the series is what it is about - but that comes from its position in
+    // the thread, not from a scope the text never gave.
+    const records = [cover, p1, p2, withdrawal].map((message, index) => recordOf(index, message));
+    const report = patchStatusesOf(records, buildSeries(records, P1));
+    expect(report.patches.map((p) => p.state)).toEqual(["withdrawn", "withdrawn"]);
+  });
+
+  it("does not read 'has not been withdrawn' as a withdrawal", () => {
+    expect(verdictsOf("This series has not been withdrawn.\n")).toEqual([]);
+    expect(verdictsOf("This series has not yet been withdrawn.\n")).toEqual([]);
+    expect(verdictsOf("The patch was never withdrawn, it still applies.\n")).toEqual([]);
+  });
+
   it("still reads 'drop this patch' as a withdrawal of that patch only", () => {
     const withdrawal = mail("w@example.com", "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
       "Please drop this patch, the series continues.\n", { inReplyTo: P1 });

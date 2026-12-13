@@ -99,13 +99,16 @@ function attributionOf(
   cover: ThreadRecord | null
 ): Attribution | "ambiguous" | null {
   if (record.in_reply_to !== null && record.in_reply_to === patchRecord.message_id) return "direct_reply";
+  // A verdict that says which patch it is about ("drop this patch") is never widened to the series,
+  // even when the mail answers the cover or references it.
+  const onePatchOnly = record.verdicts.some((v) => v.scope === "patch");
   // A rejection or withdrawal of the series applies to every patch, even if it names some of them.
   // It is series-wide when it answers the cover letter directly, or when it carries the cover's
   // subject and either links to the cover or says the verdict is about the series ("drop this
   // series"). The last part matters because a withdrawal is often a reply to a mail the archive
   // never received: its References hold only that missing Message-ID, so the link cannot be used,
   // while the text still says what it withdraws.
-  if (cover && cover.message_id) {
+  if (cover && cover.message_id && !onePatchOnly) {
     const seriesVerdict = record.verdicts.find((v) => v.verdict === "rejected" || v.verdict === "withdrawn");
     if (seriesVerdict) {
       const direct = record.in_reply_to === cover.message_id;
@@ -120,7 +123,10 @@ function attributionOf(
   const mentionsOthers = record.mentioned_patch_numbers.some((n) => n !== patch.index);
   const sameSubject = record.subject_info.clean.length > 0 && record.subject_info.clean === patchRecord.subject_info.clean;
   if (sameSubject && !mentionsOthers) return "subject_match";
-  if (cover && record.in_reply_to === cover.message_id) return mentionsOthers ? "ambiguous" : "series_reply";
+  if (cover && record.in_reply_to === cover.message_id) {
+    if (onePatchOnly) return mentionsOthers ? "ambiguous" : null;
+    return mentionsOthers ? "ambiguous" : "series_reply";
+  }
   return null;
 }
 

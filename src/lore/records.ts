@@ -214,7 +214,8 @@ export interface VerdictHit {
   branch: string | null;
   /**
    * What a rejection or withdrawal is about: the whole series ("drop this series") or one patch
-   * ("drop this patch"). Undefined when the line does not say.
+   * ("drop this patch"). Undefined when the line does not say, and then it is never widened to the
+   * series by the attribution: silence is not an explicit series scope.
    */
   scope?: "series" | "patch";
 }
@@ -224,7 +225,12 @@ export interface VerdictHit {
  * Removed before the verdict patterns run, so the status words inside cannot match.
  */
 const NEGATED_PHRASE_RE = /\b(no|not|never|without|nor|don'?t need|doesn'?t need|unapplied|un)\s+(further\s+|more\s+|any\s+|longer\s+)?(changes?[ -]requested|changes\s+needed|applied|queued|rejected|nacked|withdrawn|superseded)\b/gi;
-const NEGATED_RE = /\b(not|never|un|no longer)\s*(applied|queued|rejected|withdrawn)\b|\bunapplied\b/i;
+const NEGATED_RE = new RegExp(
+  "\\b(?:not|never|no\\s+longer)\\b(?:\\s+\\w+){0,3}\\s+(?:applied|queued|rejected|withdrawn)\\b" +
+    "|\\bunapplied\\b" +
+    "|\\b(?:not|never)\\s+(?:yet\\s+)?been\\b",
+  "i"
+);
 
 /**
  * Ways of withdrawing without the word "withdrawn": "Please ignore and drop this series. Sorry for the
@@ -243,6 +249,13 @@ const WITHDRAW_PHRASE_RE = new RegExp(
 
 /** "don't drop it", "no need to withdraw": the opposite of a withdrawal. */
 const KEEPING_PHRASE_RE = /\b(?:don'?t|do\s+not|shouldn'?t|should\s+not|never|not|no\s+need\s+to)\s+(?:drop|withdraw|disregard|scrap|abandon)\b/i;
+
+/** What the phrase itself says is withdrawn; undefined when it does not say ("no longer pursuing this"). */
+function withdrawalScopeOf(text: string): "series" | "patch" | undefined {
+  if (/\b(series|patches|patch\s+set|set|submission)\b/i.test(text)) return "series";
+  if (/\bpatch\b/i.test(text)) return "patch";
+  return undefined;
+}
 
 /**
  * Remarks about how a message was written or sent, not about the patch's content: quoting, top-posting,
@@ -300,8 +313,8 @@ function hitsOf(lines: string[]): VerdictHit[] {
     const phrasedWithdrawal = phrase !== null && !trimmed.includes("?") && !KEEPING_PHRASE_RE.test(trimmed);
     if (statedWithdrawal || phrasedWithdrawal) {
       found.push("withdrawn");
-      const about = statedWithdrawal ? trimmed : phrase![0];
-      scopeOf.withdrawn = /\b(series|patches|patch\s+set|set|submission)\b/i.test(about) ? "series" : "patch";
+      const scope = withdrawalScopeOf(statedWithdrawal ? trimmed : phrase![0]);
+      if (scope) scopeOf.withdrawn = scope;
     }
     if (found.length === 0) continue;
     // The commit usually sits on the same line or on a link line right after the verdict.
