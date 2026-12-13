@@ -48,6 +48,18 @@ describe("Atom reducer", () => {
   });
 });
 
+describe("Atom content types", () => {
+  it("does not decode entities of xhtml content a second time", () => {
+    // The body literally contains "&lt;b&gt;". lore escapes it for XML, so the entry carries
+    // "&amp;lt;b&amp;gt;"; xmlString() decodes that once and the snippet must keep "&lt;b&gt;",
+    // exactly as lore_get_message reports the same body.
+    const xml = `<feed><entry><title>t</title><link href="https://lore.kernel.org/all/a@x/"/><id>i</id>` +
+      `<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><pre>a &amp;lt;b&amp;gt; x</pre></div></content>` +
+      `</entry></feed>`;
+    expect(parseAtomFeed(reduceAtomXml(xml, 5)).items[0]!.snippet).toBe("a &lt;b&gt; x");
+  });
+});
+
 describe("XHTML content (as lore sends it)", () => {
   it("keeps every entry when a huge XHTML body is cut mid-element", () => {
     const hugePre = "<pre style=\"white-space:pre-wrap\">" + "line of log output\n".repeat(400_000) + "</pre>";

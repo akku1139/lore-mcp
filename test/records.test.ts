@@ -1,5 +1,7 @@
 import { describe, expect, it } from "./harness.ts";
-import { parseSubject, recordOf, referencesOf, trailersOf } from "../src/lore/records.ts";
+import { mentionedPatchNumbers, parseSubject, recordOf, referencesOf, trailersOf } from "../src/lore/records.ts";
+import { buildSeries } from "../src/lore/series.ts";
+import { patchStatusesOf } from "../src/lore/status.ts";
 import { looksLikeBareBase64 } from "../src/lore/email.ts";
 import type { ParsedLoreMessage } from "../src/lore/types.ts";
 
@@ -112,6 +114,11 @@ describe("real-world subject tag orders", () => {
   it("does not read a version out of a branch name like v6.12", () => {
     expect(parseSubject("[PATCH net-next v6.12 2/3] net: q")).toMatchObject({ version: 1, index: 2, total: 3 });
   });
+  it("keeps a dotted revision like v2.1 out of version 1", () => {
+    // Folding "v2.1" into version 1 made a revision look like an original posting, so a v1 reply was
+    // counted as evidence for it.
+    expect(parseSubject("[PATCH v2.1 1/3] foo")).toMatchObject({ version: 2, versionTag: 2, index: 1, total: 3 });
+  });
 });
 
 describe("a quoted [PATCH] inside a discussion subject is not a posting", () => {
@@ -121,5 +128,28 @@ describe("a quoted [PATCH] inside a discussion subject is not a posting", () => 
   });
   it("leading tags still count, including several before the PATCH tag", () => {
     expect(parseSubject("[RFC] [PATCH v2 3/4] x")).toMatchObject({ isPatch: true, index: 3, total: 4, version: 2 });
+  });
+});
+describe("patch numbers a mail mentions", () => {
+  it("does not read a version range, a date or a path as a patch position", () => {
+    // "6.12/6.13" and "2024/01/02" are not patch positions, but matching them made a review look
+    // like it talked about another patch, which dropped its Reviewed-by from the attribution.
+    expect(mentionedPatchNumbers(["This is needed for 6.12/6.13"])).toEqual([]);
+    expect(mentionedPatchNumbers(["I looked at 2024/01/02"])).toEqual([]);
+    expect(mentionedPatchNumbers(["see https://lore.kernel.org/all/1/2"])).toEqual([]);
+    expect(mentionedPatchNumbers(["patch 2/2 looks good"])).toEqual([2]);
+  });
+});
+
+describe("a clause that names a patch position with spaces", () => {
+  it("reads 'patch 1 / 2' as patch 1 of 2, not as patches 1 and 2", () => {
+    // Splitting on whitespace made ["1", "/", "2"] and withdrew both patches of the series.
+    const cover = msg("c@example.com", ["Dev", "d@x"], "[PATCH 0/2] leds: fix", "cover");
+    const one = msg("p1@example.com", ["Dev", "d@x"], "[PATCH 1/2] leds: one", "one", "c@example.com");
+    const two = msg("p2@example.com", ["Dev", "d@x"], "[PATCH 2/2] leds: two", "two", "c@example.com");
+    const drop = msg("w@example.com", ["Rev", "r@x"], "Re: [PATCH 1/2] leds: one", "Please drop patch 1 / 2.\n", "p1@example.com");
+    const records = [cover, one, two, drop].map((m, i) => recordOf(i, m));
+    const statuses = patchStatusesOf(records, buildSeries(records, "p1@example.com")).patches;
+    expect(statuses.map((p) => p.state)).toEqual(["withdrawn", "posted"]);
   });
 });

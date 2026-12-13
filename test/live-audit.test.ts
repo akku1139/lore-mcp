@@ -51,8 +51,10 @@ describe("one mail archived by more than one list", () => {
     });
     expect(page.total_count).toBe(4);
     expect(page.returned_count).toBe(4);
+    // Bare Message-IDs: the page, the records and every other tool must agree on the spelling, or a
+    // caller joining two tools by id equality finds nothing.
     expect(page.messages.map((m) => m.message_id)).toEqual([
-      "<cover@example.com>", "<p1@example.com>", "<p2@example.com>", "<r1@example.com>"
+      "cover@example.com", "p1@example.com", "p2@example.com", "r1@example.com"
     ]);
     expect(page.messages.map((m) => m.index)).toEqual([0, 1, 2, 3]);
     expect(page.page_truncated).toBe(false);
@@ -63,13 +65,13 @@ describe("one mail archived by more than one list", () => {
     const first = await loadThreadPage("cover@example.com", {
       bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 2
     });
-    expect(first.messages.map((m) => m.message_id)).toEqual(["<cover@example.com>", "<p1@example.com>"]);
+    expect(first.messages.map((m) => m.message_id)).toEqual(["cover@example.com", "p1@example.com"]);
     expect(first.next_cursor).not.toBeNull();
     const second = await loadThreadPage("cover@example.com", {
       bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 2, cursor: first.next_cursor!
     });
     expect(second.offset).toBe(2);
-    expect(second.messages.map((m) => m.message_id)).toEqual(["<p2@example.com>", "<r1@example.com>"]);
+    expect(second.messages.map((m) => m.message_id)).toEqual(["p2@example.com", "r1@example.com"]);
     expect(second.next_cursor).toBeNull();
   });
 
@@ -80,7 +82,7 @@ describe("one mail archived by more than one list", () => {
     });
     const { records } = await loadThreadRecords("cover@example.com");
     expect(records.map((r) => r.index)).toEqual(page.messages.map((m) => m.index));
-    expect(records.map((r) => `<${r.message_id}>`)).toEqual(page.messages.map((m) => m.message_id));
+    expect(records.map((r) => r.message_id)).toEqual(page.messages.map((m) => m.message_id));
 
     const series = buildSeries(records, "cover@example.com");
     const statuses = patchStatusesOf(records, series).patches;

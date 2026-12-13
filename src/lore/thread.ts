@@ -50,7 +50,7 @@ export interface ThreadMessageView {
   body: string | null;
   body_chars: number;
   body_truncated: boolean;
-  body_omitted_reason: "headers_only" | "total_budget_exhausted" | "undecodable" | null;
+  body_omitted_reason: "headers_only" | "total_budget_exhausted" | "per_message_limit" | "undecodable" | null;
   quoted_lines_omitted: number;
   diff_lines_omitted: number;
   original_body_available: boolean;
@@ -311,6 +311,15 @@ export function assembleThreadPage(
     view.body = shown;
     view.body_chars = shown.length;
     view.body_truncated = truncated;
+    // Say which budget cut the body. Only withholding used to carry a reason, so the field the tool
+    // description points at ("see each message's body_omitted_reason") was null in exactly the case
+    // a caller needs it: a body that was cut.
+    if (text.length > allowed) {
+      view.body_omitted_reason = allowed < perMessageLimit ? "total_budget_exhausted" : "per_message_limit";
+    } else if (message.body_truncated) {
+      // The parser had already clipped the body when it read it (max_body_chars applies there).
+      view.body_omitted_reason = "per_message_limit";
+    }
     budget -= shown.length;
     if (truncated) bodiesTruncated += 1;
     views.push(view);

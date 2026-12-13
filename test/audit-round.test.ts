@@ -86,3 +86,19 @@ describe("cursor integers", () => {
     expect(decodeCursor(encodeCursor({ o: 10, m: "x@y", t: 3 }))).toMatchObject({ o: 10, t: 3 });
   });
 });
+describe("a retitled resend", () => {
+  it("says the reported patch is a different posting, instead of presenting it as this one", () => {
+    // The series keeps the first posting of number 2; asking about the retitled resend returned that
+    // other posting's status as if it were the requested message's.
+    const recs = [
+      msg("c@x", "[PATCH 0/3] leds: fix", "cover"),
+      msg("p1@x", "[PATCH 1/3] leds: one", "one", "c@x"),
+      msg("p2@x", "[PATCH 2/3] leds: old title", "two", "c@x"),
+      msg("p2b@x", "[PATCH 2/3] leds: new title", "two again", "c@x"),
+      msg("p3@x", "[PATCH 3/3] leds: three", "three", "c@x")
+    ];
+    const result = patchStatusResult(toRecords(recs), "p2b@x");
+    expect(result.requested_is_later_posting).toBe(true);
+    expect(result.series.notes.some((n) => /different\s+title/.test(n))).toBe(true);
+  });
+});

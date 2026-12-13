@@ -97,3 +97,21 @@ describe("headers mode reports no truncation", () => {
     expect(page.body_truncated_count).toBe(0);
   });
 });
+describe("a body the page budget cut", () => {
+  it("says which limit cut it instead of leaving body_omitted_reason null", async () => {
+    // Six bodies of 19,500 characters in full mode: the 60,000-character page budget cuts the third
+    // and empties the rest. The description points at body_omitted_reason for exactly this case.
+    stubThread(...[1, 2, 3, 4, 5, 6].map((n) => message(`m${n}@example.com`, prose(19_500))));
+    const page = await loadThreadPage("m1@example.com", { ...base, maxBodyChars: 100_000 });
+    const cut = page.messages.find((m) => m.body_truncated && m.body_chars > 0 && m.body_chars < 19_500);
+    expect(cut, "the page must contain a cut body").toBeDefined();
+    expect(cut!.body_truncated).toBe(true);
+    expect(cut!.body_omitted_reason === null, "a cut body needs a reason").toBe(false);
+  });
+
+  it("names the per-message limit when that is what cut it", async () => {
+    stubThread(message("a@example.com", prose(5_000)));
+    const page = await loadThreadPage("a@example.com", { ...base, maxBodyChars: 1_000, maxTotalChars: 500_000 });
+    expect(page.messages[0]!.body_omitted_reason).toBe("per_message_limit");
+  });
+});

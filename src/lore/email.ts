@@ -1,4 +1,6 @@
 import PostalMime from "postal-mime";
+import { decodeHtmlEntities } from "./entities.ts";
+import { messageIdKey } from "./identity.ts";
 import { MAX_MESSAGE_BODY_CHARS, MAX_RAW_CHARS } from "./limits.ts";
 import { normalizeMboxChunk } from "./mbox.ts";
 import type { BodyDecoding, ParsedLoreMessage } from "./types.ts";
@@ -41,18 +43,12 @@ function addressValue(value: unknown): unknown {
 }
 
 function plainTextFromHtml(html: string): string {
-  return html
+  return decodeHtmlEntities(html
     .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
     .replace(/<br\s*\/?\s*>/gi, "\n")
     .replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/<[^>]*>/g, " "))
     .replace(/[\t\f\v ]+/g, " ")
     .replace(/ *\n */g, "\n")
     .trim();
@@ -165,9 +161,11 @@ export function recoverHeaderFields(bytes: Uint8Array): RecoveredHeaders {
     return unfolded === "" ? null : unfolded;
   };
   return {
-    message_id: value("message-id"),
+    // Same convention as a parsed message: identity fields are bare, so a recovered record and a
+    // parsed one describe the same mail the same way.
+    message_id: messageIdKey(value("message-id")),
     subject: value("subject"),
-    in_reply_to: value("in-reply-to"),
+    in_reply_to: messageIdKey(value("in-reply-to")),
     references: value("references"),
     date: value("date")
   };
@@ -225,7 +223,9 @@ export async function parseLoreMessage(rawBytes: Uint8Array, options: ParseOptio
 
   const bodyResult = clip(body, options.bodyLimit ?? MAX_MESSAGE_BODY_CHARS);
   const output: ParsedLoreMessage = {
-    message_id: email.messageId || options.fallbackMessageId || null,
+    // Identity fields are bare, like every other tool's: "<abc@x>" and "abc@x" are the same mail and
+    // must join. The `headers` array below keeps the raw header value, so nothing is lost.
+    message_id: messageIdKey(email.messageId) ?? messageIdKey(options.fallbackMessageId) ?? null,
     subject: email.subject ?? null,
     from: addressValue(email.from),
     // When a relay reposted the mail (B4 Relay, some list software), From is the relay and the real
@@ -235,7 +235,7 @@ export async function parseLoreMessage(rawBytes: Uint8Array, options: ParseOptio
     to: (email.to ?? []).map(addressValue),
     cc: (email.cc ?? []).map(addressValue),
     date: email.date ?? null,
-    in_reply_to: email.inReplyTo ?? null,
+    in_reply_to: messageIdKey(email.inReplyTo),
     references: email.references ?? null,
     mailing_list: headerValue(headers, "list-id"),
     headers: headers.map((header) => ({

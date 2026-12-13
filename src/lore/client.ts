@@ -1,9 +1,10 @@
-import { LORE_ORIGIN, MAX_RAW_BYTES } from "./limits.ts";
+import { LORE_ORIGIN, MAX_RAW_BYTES, MAX_RAW_CHARS } from "./limits.ts";
 import { AtomReducer, parseAtomFeed } from "./atom.ts";
 import {
   assertUsableResponse,
   checkedResponseBytes,
   classifyDecompressionError,
+  contentLengthOf,
   fetchLoreResponse,
   formatUpstreamReport,
   guardedStream,
@@ -18,6 +19,7 @@ import { isRelayCopy, messageIdKey } from "./identity.ts";
 import type { ParsedLoreMessage, LoreSearchItem, LoreSearchResult } from "./types.ts";
 import { LoreError } from "./types.ts";
 import { iterateMboxStream } from "./mbox-stream.ts";
+import { normalizeMboxChunk } from "./mbox.ts";
 import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest, type ThreadWindow } from "./thread.ts";
 import { normalizeMid, parseSubject, recordOf, type ThreadRecord } from "./records.ts";
 import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits.ts";
@@ -118,14 +120,23 @@ async function readAtomEntries(
   return reducer.finish();
 }
 
-/** lore's own per-request cap for an Atom page. */
-const ATOM_PAGE_MAX = 20;
+/** lore's own per-request cap for an Atom page; also the ceiling on `limit` in the tool schema. */
+export const ATOM_PAGE_MAX = 20;
 
 /** Upstream requests one search call may make while filling a page with distinct messages. */
 const MAX_SEARCH_SCAN_REQUESTS = 8;
 
-/** Fetch one Atom page and return its entries, with the usual error reports. */
-async function fetchSearchEntries(list: string, query: string, offset: number, limit: number): Promise<LoreSearchItem[]> {
+/**
+ * Fetch one Atom page and return its entries, with the usual error reports. `total` is what lore's
+ * OpenSearch totalResults says for the query (null when the feed does not carry it): it counts lore's
+ * entries, so the relay copies that the scan drops are included in it.
+ */
+async function fetchSearchEntries(
+  list: string,
+  query: string,
+  offset: number,
+  limit: number
+): Promise<{ items: LoreSearchItem[]; total: number | null }> {
   const url = new URL(`/${list}/`, LORE_ORIGIN);
   url.searchParams.set("x", "A");
   url.searchParams.set("q", query);
@@ -134,12 +145,14 @@ async function fetchSearchEntries(list: string, query: string, offset: number, l
 
   const upstream = await fetchLoreResponse(url, "application/atom+xml, application/xml;q=0.9, */*;q=0.1");
   try {
-    if (await assertSearchResponse(upstream, url.toString()) === "empty") return [];
+    if (await assertSearchResponse(upstream, url.toString()) === "empty") return { items: [], total: 0 };
     const xml = await readAtomEntries(upstream.response, limit, url.toString(), upstream.elapsedMs, upstream.signal);
     try {
       // An offset past the last result is an empty feed: "</feed>" alone, or nothing for an empty page.
       const trimmed = xml.trim();
-      return trimmed === "" || trimmed === "</feed>" ? [] : parseAtomFeed(xml).items;
+      if (trimmed === "" || trimmed === "</feed>") return { items: [], total: null };
+      const feed = parseAtomFeed(xml);
+      return { items: feed.items, total: feed.total };
     } catch (error) {
       throw new LoreError(
         formatUpstreamReport({
@@ -176,10 +189,13 @@ export async function searchLore(input: SearchInput): Promise<LoreSearchResult> 
   let cursor = input.offset;
   let exhausted = false;
   let quotaReached = false;
+  let total: number | null = null;
 
   for (let request = 0; request < MAX_SEARCH_SCAN_REQUESTS; request += 1) {
     const want = Math.min(ATOM_PAGE_MAX, Math.max(input.limit, kept.length + 1));
-    const items = await fetchSearchEntries(list, query, cursor, want);
+    const page = await fetchSearchEntries(list, query, cursor, want);
+    const items = page.items;
+    if (request === 0) total = page.total;
     if (items.length === 0) {
       exhausted = true;
       break;
@@ -219,7 +235,7 @@ export async function searchLore(input: SearchInput): Promise<LoreSearchResult> 
     query,
     offset: input.offset,
     limit: input.limit,
-    total: null,
+    total,
     count: kept.length,
     has_more: hasMore,
     next_offset: hasMore ? cursor : null,
@@ -257,8 +273,8 @@ async function fetchThreadStream(messageId: string): Promise<{ stream: ReadableS
     });
     if (!response.body) throw new LoreError("lore thread: response body is empty", { kind: "upstream_unavailable" });
 
-    const contentLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(contentLength) && contentLength > MAX_COMPRESSED_MBOX_BYTES) {
+    const contentLength = contentLengthOf(response.headers);
+    if (contentLength !== null && contentLength > MAX_COMPRESSED_MBOX_BYTES) {
       try { await response.body.cancel(); } catch { /* best-effort cancellation */ }
       throw new LoreError("lore thread: compressed mbox exceeds size limit", { kind: "response_too_large" });
     }
@@ -295,7 +311,7 @@ async function fetchThreadStream(messageId: string): Promise<{ stream: ReadableS
           ...context,
           transportComplete,
           bytesRead: compressedBytes,
-          expectedBytes: Number.isFinite(contentLength) ? contentLength : null
+          expectedBytes: contentLength
         })
       }),
       done: upstream.cleanup
@@ -336,6 +352,34 @@ async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: nu
     return await parseLoreMessage(bytes, { bodyLimit, includeRaw: false });
   } catch (error) {
     return unparsedMessage(index, error instanceof Error ? error.message : "unknown error", bytes);
+  }
+}
+
+/**
+ * The /raw path, parsed with the same tolerance as the thread path: a message the MIME parser rejects
+ * comes back with its recovered headers and `parse_error`, instead of escaping as an unclassified
+ * error that the tool layer reports as "internal" for a malformed *upstream* mail. The same mail read
+ * through lore_get_thread already behaved this way; one mail must not be describable two ways.
+ */
+export async function parseRawMessage(
+  messageId: string,
+  bytes: Uint8Array,
+  options: { includeRaw: boolean }
+): Promise<ParsedLoreMessage> {
+  try {
+    return await parseLoreMessage(bytes, { fallbackMessageId: messageId, includeRaw: options.includeRaw });
+  } catch (error) {
+    const recovered = unparsedMessage(0, error instanceof Error ? error.message : "unknown error", bytes);
+    if (!options.includeRaw) return recovered;
+    // The parser gave up, so the raw text is the only faithful copy of the message: send it, cut the
+    // same way parseLoreMessage() cuts it, instead of returning an empty document.
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(normalizeMboxChunk(bytes));
+    const truncated = text.length > MAX_RAW_CHARS;
+    return {
+      ...recovered,
+      raw: truncated ? text.slice(0, MAX_RAW_CHARS) : text,
+      raw_truncated: truncated
+    };
   }
 }
 

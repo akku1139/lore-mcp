@@ -248,7 +248,8 @@ describe("a thread view that depends on where lore roots it", () => {
       bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 50
     });
     expect(page.total_count).toBe(6);
-    expect(page.messages.map((m) => m.message_id)).toContain(`<${WITHDRAWAL}>`);
+    // The page and the records agree on the bare spelling, so one lookup works for both.
+    expect(page.messages.map((m) => m.message_id)).toContain(WITHDRAWAL);
     vi.unstubAllGlobals();
   });
 });
@@ -331,6 +332,24 @@ describe("clause-level verdicts and series identity", () => {
     const beta = patchStatusesOf(records, buildSeries(records, "b1@example.com"));
     expect(beta.patches.map((p) => p.state)).toEqual(["withdrawn", "posted"]);
     expect(beta.patches[0]!.evidence[0]).toMatchObject({ attribution: "named_patch", message_id: "w@example.com" });
+  });
+
+  it("does not carry a series withdrawal into a same-titled series of the same version", () => {
+    // Two v2 series whose subjects are identical (a rebase that kept the titles). series.ts keeps
+    // them apart by linkage, so the withdrawal answering alpha's cover letter must not touch beta.
+    const alphaCover = mail("ac2@example.com", "[PATCH v2 0/2] leds: fix things", "cover a\n");
+    const alpha1 = mail("a12@example.com", "[PATCH v2 1/2] leds: fix things", "a1\n", { inReplyTo: "ac2@example.com" });
+    const alpha2 = mail("a22@example.com", "[PATCH v2 2/2] leds: fix things", "a2\n", { inReplyTo: "ac2@example.com" });
+    const betaCover = mail("bc2@example.com", "[PATCH v2 0/2] leds: fix things", "cover b\n");
+    const beta1 = mail("b12@example.com", "[PATCH v2 1/2] leds: fix things", "b1\n", { inReplyTo: "bc2@example.com" });
+    const beta2 = mail("b22@example.com", "[PATCH v2 2/2] leds: fix things", "b2\n", { inReplyTo: "bc2@example.com" });
+    const drop = mail("drop@example.com", "Re: [PATCH v2 0/2] leds: fix things", "Please drop this series.\n", { inReplyTo: "ac2@example.com" });
+    const records = [alphaCover, alpha1, alpha2, betaCover, beta1, beta2, drop].map((message, index) => recordOf(index, message));
+
+    expect(patchStatusesOf(records, buildSeries(records, "a12@example.com")).patches.map((p) => p.state))
+      .toEqual(["withdrawn", "withdrawn"]);
+    expect(patchStatusesOf(records, buildSeries(records, "b12@example.com")).patches.map((p) => p.state))
+      .toEqual(["posted", "posted"]);
   });
 
   it("does not use a named patch whose total is not this series' total", () => {

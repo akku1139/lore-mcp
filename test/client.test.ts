@@ -89,15 +89,18 @@ describe("search: HTML answers and bodies that break", () => {
     expect(error.message).toContain("Reading the body failed after 9 bytes: network");
   });
 
-  it("reports a 2xx HTML challenge as upstream_blocked, with the body read failure attached", async () => {
+  it("does not call a 2xx HTML page a challenge when its body never arrived", async () => {
+    // "upstream_blocked" means "the body is a bot challenge, do not retry", and that is a claim about
+    // the body. A body that broke says nothing about a challenge: the failure is the read, and a
+    // transport failure is worth retrying.
     vi.stubGlobal("fetch", vi.fn(async () => new Response(brokenBody("<html><title>Anubis"), {
       status: 200, headers: { "content-type": "text/html; charset=UTF-8" }
     })));
     const error = await searchLore(args).then(() => new Error("expected failure"), (e: unknown) => e as Error);
-    expect((error as { kind?: string }).kind).toBe("upstream_blocked");
+    expect((error as { kind?: string; retryable?: boolean }).kind).toBe("network");
+    expect((error as { retryable?: boolean }).retryable).toBe(true);
     expect(error.message).toContain("Anubis");
     expect(error.message).toContain("Reading the body failed after 19 bytes: network");
-    expect(error.message).toMatch(/proof-of-work/);
   });
 
   it("does not mistake a body it could not read for an empty result", async () => {

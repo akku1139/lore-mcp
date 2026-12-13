@@ -17,7 +17,9 @@ afterEach(() => vi.unstubAllGlobals());
  * and mboxrd-quotes the body (msg_body). raw-envelope.txt is a real /raw response kept byte for
  * byte; raw-envelope-thread.mbox.gz is the real t.mbox.gz of the same thread.
  */
-const RAW_FIXTURE_MESSAGE_ID = "<2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com>";
+const RAW_FIXTURE_HEADER_ID = "<2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com>";
+/** The same id without the angle brackets: identity fields are bare, the headers keep the raw value. */
+const RAW_FIXTURE_MESSAGE_ID = "2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com";
 
 const isEnvelopeHeader = (header: { name: string }): boolean => header.name.startsWith("From mboxrd");
 
@@ -63,6 +65,9 @@ describe("one message, the two ways lore serves it", () => {
     const parsed = await parseLoreMessage(bytes, { fallbackMessageId: messageId, includeRaw: true });
     expect(parsed.headers.filter(isEnvelopeHeader)).toEqual([]);
     expect(parsed.message_id).toBe(RAW_FIXTURE_MESSAGE_ID);
+    // The raw header value survives in the headers, so normalizing the identity loses nothing.
+    expect(parsed.headers.find((header) => header.name.toLowerCase() === "message-id")?.value.trim())
+      .toBe(RAW_FIXTURE_HEADER_ID);
     expect(parsed.raw!.startsWith("From mboxrd")).toBe(false);
   });
 
@@ -78,6 +83,9 @@ describe("one message, the two ways lore serves it", () => {
     const parsed = await parseLoreMessage(fixture("raw-envelope.txt"), { includeRaw: false });
     expect(parsed.headers.filter(isEnvelopeHeader)).toEqual([]);
     expect(parsed.message_id).toBe(RAW_FIXTURE_MESSAGE_ID);
+    // The raw header value survives in the headers, so normalizing the identity loses nothing.
+    expect(parsed.headers.find((header) => header.name.toLowerCase() === "message-id")?.value.trim())
+      .toBe(RAW_FIXTURE_HEADER_ID);
     expect(parsed.subject).toMatch(/^Re: \[RFC\] PCIe host controller async probe/);
     expect((parsed.from as { address?: string }).address).toBe("shawn.lin@rock-chips.com");
     expect(parsed.headers.map((header) => header.name)).toContain("Authentication-Results");
@@ -90,7 +98,7 @@ describe("one message, the two ways lore serves it", () => {
     for (const message of parsed) {
       expect(message.headers.filter(isEnvelopeHeader), message.message_id ?? "?").toEqual([]);
       expect(message.subject, message.message_id ?? "?").toBeTruthy();
-      expect(message.message_id).toMatch(/^<.+@.+>$/);
+      expect(message.message_id).toMatch(/^[^<>@\s]+@[^<>\s]+$/);
     }
   });
 
@@ -164,5 +172,18 @@ describe("headers that used to be mistaken for the envelope", () => {
     expect(parsed.subject).toBe("odd headers");
     expect(parsed.charset).toBe("nonsense-charset");
     expect(parsed.body).toContain("body text");
+  });
+
+  it("decodes HTML entities in one pass, so an escaped &lt; survives", async () => {
+    // "<p>a &amp;lt; b</p>" says the text is "a &lt; b". Decoding "&amp;" first and "&lt;"
+    // afterwards produced "a < b", corrupting any mail that quotes HTML or XML.
+    const parsed = await parseLoreMessage(encoder.encode(
+      "From mboxrd@z Thu Jan  1 00:00:00 1970\n" +
+      "From: Dev <dev@example.com>\nSubject: html body\nMessage-ID: <h@example.com>\n" +
+      "Content-Type: text/html; charset=utf-8\n\n<p>a &amp;lt; b</p><p>&amp;amp; c</p>\n"
+    ), { includeRaw: false });
+    expect(parsed.body).toContain("a &lt; b");
+    // "&amp;amp;" is the literal text "&amp;": one decode, not two.
+    expect(parsed.body).toContain("&amp; c");
   });
 });

@@ -18,6 +18,11 @@ export interface LoreSearchResult {
   query: string;
   offset: number;
   limit: number;
+  /**
+   * What lore's OpenSearch totalResults reports for the query, when the feed carries it. It counts
+   * lore's entries, so a mail archived by two lists counts twice here while `count` (and the items)
+   * hold it once.
+   */
   total: number | null;
   count: number;
   has_more: boolean;

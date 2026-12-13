@@ -1,3 +1,4 @@
+import { truncationNote } from "./records.ts";
 import type { ThreadRecord, Trailer } from "./records.ts";
 
 export interface PatchView {
@@ -116,11 +117,14 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
   const version = target.subject_info.version;
   const patchRecords = records.filter((r) => r.subject_info.isPatch);
   const sameVersion = patchRecords.filter((r) => r.subject_info.version === version);
-  const total = target.subject_info.total
-    ?? sameVersion.map((r) => r.subject_info.total).find((t) => t !== null)
-    ?? null;
+  // The size is what the target says it is. Borrowing it from any other posting of the same version
+  // made an unrelated "[PATCH] foo" adopt a stranger's "1/5", and that number then drove
+  // missing_patch_indices, the "patches not found" note and the total a withdrawal has to match.
+  const total = target.subject_info.total ?? null;
 
   const notes: string[] = [];
+  const truncated = truncationNote(records);
+  if (truncated) notes.push(truncated);
 
   // Postings of this version reachable from `root` through In-Reply-To / References (root included).
   const linkedFrom = (root: string): Set<string> => {
@@ -238,9 +242,19 @@ export function buildSeries(records: ThreadRecord[], targetMessageId: string | n
   }
 
   const others = new Map<number, { patch_count: number; cover_message_id: string | null }>();
+  // Only postings that can be a revision of *this* series: same normalized title (the usual v1 -> v2
+  // resend), or linked into the series' thread. Counting every [PATCH] of the thread reported an
+  // unrelated driver's posting as another version of this one.
+  const family = target.subject_info.clean.toLowerCase();
+  const seriesMembers = new Set<string>();
+  for (const record of [cover, ...patches]) if (record?.message_id) seriesMembers.add(record.message_id);
+  const isFamily = (record: ThreadRecord): boolean =>
+    (family !== "" && record.subject_info.clean.toLowerCase() === family)
+    || [record.in_reply_to, ...record.references].some((link) => link !== null && seriesMembers.has(link));
   for (const record of patchRecords) {
     const v = record.subject_info.version;
     if (v === null || v === version) continue;
+    if (!isFamily(record)) continue;
     const entry = others.get(v) ?? { patch_count: 0, cover_message_id: null };
     if (record.subject_info.index === 0) entry.cover_message_id = record.message_id;
     else entry.patch_count += 1;

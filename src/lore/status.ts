@@ -229,12 +229,25 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       .map((subject) => subject.toLowerCase())
       .filter((subject) => subject.length > 0)
   );
-  // Membership is decided by where the mail sits and what it is titled: mentioning "1/2" is not
-  // membership, since every series of two patches has a patch 1.
+  // Membership is decided by linkage: the mail answers or references a message of this series.
+  // A matching subject is a fallback for the one case with no link to follow - the mail answers a
+  // message the archive never received, so its In-Reply-To names nothing we hold. It is only a
+  // fallback: two series of the same version share their titles, so a subject alone cannot tell
+  // them apart, and "please drop this series" answering one cover letter would otherwise withdraw
+  // the patches of both. Mentioning "1/2" is not membership either (every two-patch series has a
+  // patch 1), and neither is a link to a message that belongs to another series.
+  const knownIds = new Set<string>();
+  for (const candidate of records) {
+    if (candidate.message_id !== null) knownIds.add(candidate.message_id);
+  }
+  const linkedOutside = (record: ThreadRecord): boolean =>
+    [record.in_reply_to, ...record.references].some((id) => id !== null && !memberIds.has(id) && knownIds.has(id));
   const inSeries = (record: ThreadRecord): boolean =>
     (record.in_reply_to !== null && memberIds.has(record.in_reply_to))
     || record.references.some((ref) => memberIds.has(ref))
-    || (record.subject_info.clean.length > 0 && memberSubjects.has(record.subject_info.clean.toLowerCase()));
+    || (!linkedOutside(record)
+      && record.subject_info.clean.length > 0
+      && memberSubjects.has(record.subject_info.clean.toLowerCase()));
 
   const series_evidence: StatusEvidence[] = [];
   const seriesKeys = new Set<string>();
@@ -355,20 +368,34 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
 
     // Superseded: a later version of the same patch (same index and total) exists in the thread.
     // A newer version supersedes this patch only when it is the same series, re-posted: same patch number and
-    // size, and linked to a cover letter with the same title as this series' cover. Without a cover letter
-    // there is no series identity to compare, so nothing is claimed.
-    const family = cover ? cover.subject_info.clean.toLowerCase() : null;
-    const newer = family === null ? undefined : records.find((r) => {
-      if (!(r.subject_info.isPatch && r.subject_info.index !== null && r.subject_info.index === patch.index)) return false;
-      if ((r.subject_info.version ?? 0) <= (patch.version ?? 0)) return false;
-      if (!(patch.total === null || r.subject_info.total === null || r.subject_info.total === patch.total)) return false;
-      const newerCovers = records.filter((c) =>
-        c.subject_info.index === 0 && c.message_id !== null &&
-        c.subject_info.version === r.subject_info.version &&
-        c.subject_info.clean.toLowerCase() === family
-      );
-      return newerCovers.some((c) => r.references.includes(c.message_id!) || r.in_reply_to === c.message_id);
-    });
+    // size, and from the same series. The series identity is the title family: the cover letter's when
+    // the series has one, the mail's own otherwise - a single unnumbered patch is reposted without a
+    // cover letter, and requiring one meant such a patch could never be superseded at all.
+    const family = (cover?.subject_info.clean ?? patchRecord.subject_info.clean).toLowerCase();
+    const newer = family === ""
+      ? null
+      : records
+        .filter((r) => {
+          if (!r.subject_info.isPatch || r.subject_info.index !== patch.index) return false;
+          if ((r.subject_info.version ?? 0) <= (patch.version ?? 0)) return false;
+          if (!(patch.total === null || r.subject_info.total === null || r.subject_info.total === patch.total)) return false;
+          const newerCovers = records.filter((c) =>
+            c.subject_info.index === 0 && c.subject_info.version === r.subject_info.version
+          );
+          // No cover letter for that revision: the same title family posted by the same author is the
+          // only identity there is (someone else's "[PATCH] leds: fix one" is not a revision of this).
+          if (newerCovers.length === 0) {
+            return r.author_email.toLowerCase() === patchRecord.author_email.toLowerCase();
+          }
+          return newerCovers.some((c) =>
+            c.message_id !== null
+            && c.subject_info.clean.toLowerCase() === family
+            && (r.references.includes(c.message_id) || r.in_reply_to === c.message_id)
+          );
+        })
+        // Several newer revisions: name the newest, not the first one the archive happens to hold.
+        .sort((a, b) => (b.subject_info.version ?? 0) - (a.subject_info.version ?? 0) || b.index - a.index)[0]
+      ?? null;
     const supersededBy = newer?.message_id ?? null;
 
     const states = new Set<PatchState>();

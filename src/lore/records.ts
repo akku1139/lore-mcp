@@ -1,3 +1,5 @@
+import { messageIdKey } from "./identity.ts";
+import { MAX_MESSAGE_BODY_CHARS } from "./limits.ts";
 import type { ParsedLoreMessage } from "./types.ts";
 import { diffMask, isHunkHeader } from "./diff.ts";
 
@@ -9,13 +11,12 @@ export { diffMask };
  * The Message-ID token in a header value. Headers can carry comments after the ID, e.g.
  * "<id@host> (Someone's message of \"Mon, 9 Mar 2026 ...\")", so the token is taken, not the whole value.
  */
-export function normalizeMid(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const token = /<([^<>\s]+@[^<>\s]+)>/.exec(value)?.[1]
-    ?? /([^\s<>()"',;]+@[^\s<>()"',;]+)/.exec(value)?.[1]
-    ?? value.trim().replace(/^<|>$/g, "").trim();
-  return token.length > 0 ? token : null;
-}
+/**
+ * The bare Message-ID of a header value. One identity rule for the whole server: identity.ts owns it
+ * (search, thread reading and records all key messages the same way), and this is the name the model
+ * layer uses.
+ */
+export const normalizeMid = (value: string | null | undefined): string | null => messageIdKey(value);
 
 export function referencesOf(value: string | null | undefined): string[] {
   if (!value) return [];
@@ -62,12 +63,20 @@ export function parseSubject(subject: string | null): SubjectInfo {
   // Best effort over real tag orders: "[PATCH RFC RESEND bluetooth-next v24 105/120]",
   // "[PATCH RESEND net-next v15 14/15]". The version is a standalone vN (so "v6.12" in a branch name
   // is not a version), and the patch position is the last n/m in the tag.
+  //
+  // A dotted vN.M is a version only where git puts the version - directly after the tags
+  // ("[PATCH v2.1 1/3]"). The same shape later in the tag is a branch name ("[PATCH net-next v6.12
+  // 2/3]"), so it stays a branch name. Folding an unparsed "v2.1" into version 1 made a revision
+  // look like an original posting, which then collected the v1 series' replies as evidence.
+  const dotted = patchBracket === null
+    ? null
+    : /^(?:\s*(?:PATCH|RFC|RESEND)\b)+\s+v(\d+)\.(\d+)(?=\s|$)/i.exec(patchBracket);
   const tagged = patchBracket === null ? null : /(?:^|\s)v(\d+)(?=\s|$)/i.exec(patchBracket);
-  const versionTag = tagged ? Number(tagged[1]) : null;
+  const versionFromTag = dotted ? Number(dotted[1]) : tagged ? Number(tagged[1]) : null;
+  const versionTag = versionFromTag;
   if (patchBracket === null || isReply || isForward) {
     return { clean, isPatch: false, isReply, isForward, isCover: false, version: null, index: null, total: null, versionTag };
   }
-  const version = tagged;
   const positions = [...(patchBracket ?? "").matchAll(/(?:^|\s)(\d+)\s*\/\s*(\d+)(?=\s|$)/g)];
   const position = positions.length > 0 ? positions[positions.length - 1]! : null;
   const index = position ? Number(position[1]) : null;
@@ -77,7 +86,7 @@ export function parseSubject(subject: string | null): SubjectInfo {
     isReply: false,
     isForward: false,
     isCover: index === 0,
-    version: version ? Number(version[1]) : 1,
+    version: versionFromTag ?? 1,
     index,
     total: position ? Number(position[2]) : null,
     versionTag
@@ -304,9 +313,12 @@ const PATCH_OBJECT_RE = /\b(?:this|the|that|my|our)\s+patch\b/i;
 function patchNumbersIn(text: string): { indexes: number[]; total: number | null } {
   const match = /\bpatch(?:es)?\s+([0-9][0-9\s,/andto-]*)/i.exec(text);
   if (!match) return { indexes: [], total: null };
+  // "patch 1 / 2" is a position, the way parseSubject() reads it. Splitting on whitespace alone
+  // turned it into the two patch numbers 1 and 2, which withdrew a patch the clause never named.
+  const tokens = match[1]!.replace(/(\d+)\s*\/\s*(\d+)/g, "$1/$2");
   const indexes: number[] = [];
   let total: number | null = null;
-  for (const token of match[1]!.split(/[\s,]+/)) {
+  for (const token of tokens.split(/[\s,]+/)) {
     if (token === "" || /^(?:and|to|-|\/)$/i.test(token)) continue;
     const range = /^(\d+)\s*\/\s*(\d+)$/.exec(token);
     const value = Number.parseInt(token, 10);
@@ -417,7 +429,14 @@ function hitsOf(lines: string[]): VerdictHit[] {
 export function mentionedPatchNumbers(lines: string[]): number[] {
   const out = new Set<number>();
   for (const line of lines) {
-    for (const m of line.matchAll(/\b(\d{1,3})\/(\d{1,3})\b/g)) out.add(Number(m[1]));
+    // "1/2" is a position only when neither side belongs to a longer number: "6.12/6.13" is a pair
+    // of kernel versions, "2024/01/02" a date, "lore.kernel.org/1/2" a path. Reading those as patch
+    // numbers made a reply look like it talked about another patch, which drops its attribution.
+    for (const m of line.matchAll(/(?<![\d./])(\d{1,3})\s*\/\s*(\d{1,3})(?![\d./])/g)) {
+      const index = Number(m[1]);
+      const total = Number(m[2]);
+      if (index >= 1 && index <= total) out.add(index);
+    }
   }
   return [...out];
 }
@@ -502,6 +521,12 @@ export interface ThreadRecord {
   /** Non-quoted lines of the body (or the whole body if it is undecodable: then empty). */
   own_lines: string[];
   body_undecodable: boolean;
+  /**
+   * The parser clipped this body at MAX_MESSAGE_BODY_CHARS. The thread page reports the same thing per
+   * message; series / status / summary read the record, so without this they analysed a clipped body as
+   * if it were whole and silently lost whatever sat at the end (trailers, an applied notice).
+   */
+  body_truncated: boolean;
   trailers: Trailer[];
   verdicts: VerdictHit[];
   applied_list: AppliedEntry[];
@@ -529,6 +554,19 @@ function addressList(values: unknown[]): string[] {
     .filter((e) => e.length > 0);
 }
 
+/**
+ * A note for a result whose bodies were clipped by the parser. The tools that read records (series,
+ * status, summary) have no per-message truncation field, so without this a clipped body was analysed
+ * as if it were whole.
+ */
+export function truncationNote(records: ThreadRecord[]): string | null {
+  const clipped = records.filter((r) => r.body_truncated).length;
+  return clipped === 0
+    ? null
+    : `${clipped} message body(s) were clipped at ${MAX_MESSAGE_BODY_CHARS} characters; trailers, verdicts or ` +
+      "applied notices at the end of those mails may be missing (lore_get_thread reports which)";
+}
+
 export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecord {
   const from = addressParts(message.from);
   const original = addressParts(message.original_from);
@@ -553,6 +591,7 @@ export function recordOf(index: number, message: ParsedLoreMessage): ThreadRecor
     mailing_list: message.mailing_list,
     own_lines: lines,
     body_undecodable: message.body_undecodable,
+    body_truncated: message.body_truncated,
     trailers: trailersOf(lines),
     verdicts: appliedListOf(lines).length > 0
       ? hitsOf(lines).map((v) => ({ ...v, commit: null }))

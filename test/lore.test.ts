@@ -1,6 +1,6 @@
 import { describe, expect, it } from "./harness.ts";
 import { parseAtomFeed } from "../src/lore/atom.ts";
-import { normalizeMessageId, validateListName } from "../src/lore/message-id.ts";
+import { MAX_MESSAGE_ID_CHARS, normalizeMessageId, validateListName } from "../src/lore/message-id.ts";
 import { splitMboxrd, unescapeMboxrd } from "../src/lore/mbox.ts";
 
 const encoder = new TextEncoder();
@@ -14,6 +14,22 @@ describe("normalizeMessageId", () => {
   it("accepts Public Inbox /r/ and /list/ URLs", () => {
     expect(normalizeMessageId("https://lore.kernel.org/r/abc%40example.com")).toBe("abc@example.com");
     expect(normalizeMessageId("https://lore.kernel.org/linux-kernel/abc%40example.com/raw")).toBe("abc@example.com");
+  });
+
+  it("accepts the thread-view URLs lore's own pages link to", () => {
+    // "/all/<id>/T/" is what the browser URL bar shows for a message: it must not decide whether the
+    // same Message-ID is usable.
+    expect(normalizeMessageId("https://lore.kernel.org/all/abc%40example.com/T/")).toBe("abc@example.com");
+    expect(normalizeMessageId("https://lore.kernel.org/all/abc%40example.com/t/")).toBe("abc@example.com");
+    expect(normalizeMessageId("https://lore.kernel.org/linux-kernel/abc%40example.com/t")).toBe("abc@example.com");
+    expect(() => normalizeMessageId("https://lore.kernel.org/all/abc%40example.com/unsupported")).toThrow();
+  });
+
+  it("refuses an id over the published bound with a message that names it", () => {
+    // The schema advertises this bound, so a caller must not be told "Invalid Message-ID" by the
+    // layer below for an id the schema had accepted.
+    expect(() => normalizeMessageId(`${"a".repeat(MAX_MESSAGE_ID_CHARS)}@x`)).toThrow(new RegExp(String(MAX_MESSAGE_ID_CHARS)));
+    expect(MAX_MESSAGE_ID_CHARS).toBe(998);
   });
 
   it("rejects hostname suffix spoofing and plain HTTP", () => {

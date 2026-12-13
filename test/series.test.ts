@@ -89,3 +89,68 @@ describe("thread summary", () => {
     expect(summary.participants.length).toBeGreaterThan(0);
   });
 });
+/** A message built in memory, for threads a fixture does not cover. */
+function note(id: string, subject: string, body: string, inReplyTo: string | null = null) {
+  return {
+    message_id: `<${id}>`, subject, from: { name: "Dev", address: "dev@x" }, sender: null, to: [], cc: [],
+    date: "2026-12-13T00:00:00Z", in_reply_to: inReplyTo ? `<${inReplyTo}>` : null, references: null,
+    mailing_list: null, headers: [], content_type: null, transfer_encoding: null, charset: null,
+    body_decoding: "as-is" as const, body_undecodable: false, body_note: null, body, body_truncated: false, attachments: []
+  };
+}
+const fromMessages = (...messages: ReturnType<typeof note>[]) => messages.map((m, i) => recordOf(i, m));
+
+describe("a series is not invented out of unrelated postings", () => {
+  it("does not adopt the size of another posting of the same version", () => {
+    // "[PATCH] foo bar" says nothing about being 1/5; borrowing a stranger's total invented three
+    // missing patches and set the total a withdrawal would have to match.
+    const records = fromMessages(
+      note("t@x", "[PATCH] foo bar", "body"),
+      note("p1@x", "[PATCH 1/5] foo bar", "one"),
+      note("p2@x", "[PATCH 2/5] foo bar", "two")
+    );
+    const series = buildSeries(records, "t@x");
+    expect(series.total).toBeNull();
+    expect(series.missing_patch_indices).toEqual([]);
+  });
+
+  it("lists only postings that can be a revision of this series", () => {
+    const records = fromMessages(
+      note("c@x", "[PATCH v2 0/2] leds: foo", "cover"),
+      note("a1@x", "[PATCH v2 1/2] leds: foo", "one", "c@x"),
+      note("a2@x", "[PATCH v2 2/2] leds: foo", "two", "c@x"),
+      note("u@x", "[PATCH 1/3] some: unrelated driver", "unrelated")
+    );
+    expect(buildSeries(records, "a1@x").other_versions).toEqual([]);
+  });
+
+  it("flags an unnumbered patch superseded by a repost without a cover letter", () => {
+    const records = fromMessages(
+      note("v1@x", "[PATCH] leds: fix one", "body"),
+      note("v2@x", "[PATCH v2] leds: fix one", "body")
+    );
+    const series = buildSeries(records, "v1@x");
+    expect(patchStatusesOf(records, series).patches[0]).toMatchObject({ state: "superseded", superseded_by: "v2@x" });
+  });
+
+  it("names the newest revision when several are in the thread", () => {
+    const records = fromMessages(
+      note("c1@x", "[PATCH 0/1] leds: fix one", "c"),
+      note("p1@x", "[PATCH 1/1] leds: fix one", "one", "c1@x"),
+      note("c2@x", "[PATCH v2 0/1] leds: fix one", "c"),
+      note("p2@x", "[PATCH v2 1/1] leds: fix one", "one", "c2@x"),
+      note("c3@x", "[PATCH v3 0/1] leds: fix one", "c"),
+      note("p3@x", "[PATCH v3 1/1] leds: fix one", "one", "c3@x")
+    );
+    expect(patchStatusesOf(records, buildSeries(records, "p1@x")).patches[0]!.superseded_by).toBe("p3@x");
+  });
+});
+
+describe("a clipped body is not analysed as if it were whole", () => {
+  it("says so in the series notes", () => {
+    const clipped = { ...note("p@x", "[PATCH 1/1] foo", "body"), body_truncated: true };
+    const records = [recordOf(0, clipped)];
+    const series = buildSeries(records, "p@x");
+    expect(series.notes.some((n) => /clipped at 100000 characters/.test(n))).toBe(true);
+  });
+});

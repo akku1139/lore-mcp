@@ -1,5 +1,5 @@
 import { describe, expect, it } from "./harness.ts";
-import { assertUsableResponse, formatUpstreamReport, hintForStatus, readPreview } from "../src/lore/http.ts";
+import { assertUsableResponse, contentLengthOf, formatUpstreamReport, hintForStatus, readPreview } from "../src/lore/http.ts";
 
 async function failureText(response: Response, requestUrl = "https://lore.kernel.org/all/x/raw"): Promise<string> {
   try {
@@ -90,6 +90,27 @@ describe("readPreview", () => {
     expect(preview.error?.retryable).toBe(true);
   });
 
+  it("does not call a body that ends exactly on the budget truncated", async () => {
+    // Reading the budget first and checking it before the next read reported a body of exactly
+    // maxBytes as cut, so a 4 KiB error page said "truncated" although every byte was there.
+    const exact = await readPreview(new Response("abcd"), 4);
+    expect(new TextDecoder().decode(exact.bytes)).toBe("abcd");
+    expect(exact.truncated).toBe(false);
+
+    const oneMore = await readPreview(new Response("abcde"), 4);
+    expect(oneMore.truncated).toBe(true);
+  });
+
+  it("names the budget that was actually used, not this module's own", async () => {
+    // The search page reads its preview with a larger budget and hands it to assertUsableResponse;
+    // the report used to say "truncated to 4096 bytes" over a body of 16384.
+    const response = new Response("x".repeat(50_000), { status: 429, headers: { "content-type": "text/plain" } });
+    const preview = await readPreview(response, 16_384);
+    const text = formatUpstreamReport({ label: "lore search failed with HTTP 429", requestUrl: "https://lore.kernel.org/all/", status: 429, body: preview });
+    expect(text).toContain("(16384 bytes read, truncated to 16384 bytes)");
+    expect(text).not.toContain("4096");
+  });
+
   it("reports a body read that our own timeout aborted", async () => {
     const aborted = AbortSignal.abort();
     const preview = await readPreview(new Response(new ReadableStream<Uint8Array>({
@@ -99,6 +120,24 @@ describe("readPreview", () => {
       }
     })), 1024, { label: "lore search", requestUrl: "https://lore.kernel.org/all/", signal: aborted });
     expect(preview.error?.kind).toBe("timeout");
+  });
+});
+
+describe("content-length", () => {
+  it("is unknown when the upstream did not declare one", () => {
+    // Number(null) is 0, so "no header" used to look like "an empty body": the short-body check
+    // could never fire and a Content-Length pre-check passed for a body of any size.
+    expect(contentLengthOf(new Headers())).toBeNull();
+    expect(contentLengthOf(new Headers({ "content-length": "0" }))).toBe(0);
+    expect(contentLengthOf(new Headers({ "content-length": "1234" }))).toBe(1234);
+    expect(contentLengthOf(new Headers({ "content-length": "not a number" }))).toBeNull();
+  });
+
+  it("still refuses a body whose declared length is over the limit", async () => {
+    const response = new Response("small", { headers: { "content-length": "999999" } });
+    await expect(
+      assertUsableResponse(response, "lore message", "https://lore.kernel.org/all/x/raw")
+    ).resolves.toBeUndefined();
   });
 });
 

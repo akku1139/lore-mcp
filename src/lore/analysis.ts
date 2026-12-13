@@ -87,6 +87,17 @@ export function patchStatusResult(allRecords: ThreadRecord[], messageId: string)
   const report = patchStatusesOf(records, series);
   const direct = report.patches.find((s) => s.message_id === messageId) ?? null;
   const posting = direct ?? findPostingFor(report.patches, target) ?? null;
+  // The fallback matches a numbered patch by its number, and the number is all a shrunk series or a
+  // retitled resend shares. Say so instead of handing back another patch's status as if it were this
+  // message's.
+  const notes = [...series.notes];
+  if (direct === null && posting !== null && posting.subject !== null
+    && parseSubject(posting.subject).clean.toLowerCase() !== target.subject_info.clean.toLowerCase()) {
+    notes.push(
+      `the requested posting is not the one reported: it has patch number ${posting.index ?? "none"} but a different ` +
+      `title ("${posting.subject}"); the status describes that posting, and replies to the requested one are not counted`
+    );
+  }
   return {
     message_id: messageId,
     requested_is_later_posting: direct === null && posting !== null,
@@ -96,7 +107,7 @@ export function patchStatusResult(allRecords: ThreadRecord[], messageId: string)
       total: series.total,
       is_series: series.is_series,
       cover_message_id: series.cover_letter?.message_id ?? null,
-      notes: series.notes
+      notes
     },
     target: posting,
     patches: report.patches,

@@ -1,4 +1,5 @@
 import type { LoreSearchItem } from "./types.ts";
+import { decodeHtmlEntities } from "./entities.ts";
 import { normalizeMessageId } from "./message-id.ts";
 import { parseXml, xmlArray, xmlAttribute, xmlChild, xmlString } from "./xml.ts";
 
@@ -7,31 +8,22 @@ export interface AtomFeed {
   items: LoreSearchItem[];
 }
 
-function htmlToText(html: string): string {
-  return html
+/**
+ * The text of an Atom entry, with markup removed.
+ *
+ * Entities are decoded only for `type="html"`, which is the mail's HTML *source* (escaped once for
+ * XML, so its own `&amp;` entities are still there). Every other type is text after `xmlString()`
+ * decoded the XML layer: decoding a second time turned the literal text `&lt;b&gt;` into markup, so a
+ * search snippet disagreed with the body `lore_get_message` returns for the same mail.
+ */
+function atomText(value: string, isHtmlSource: boolean): string {
+  const text = value
     .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
     .replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n")
     .replace(/<br\s*\/?\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (entity, n: string) => {
-      const codePoint = Number(n);
-      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : entity;
-    })
-    .replace(/&#x([\da-f]+);/gi, (entity, n: string) => {
-      const codePoint = Number.parseInt(n, 16);
-      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : entity;
-    })
+    .replace(/<[^>]*>/g, " ");
+  return (isHtmlSource ? decodeHtmlEntities(text) : text)
     .replace(/[\t\f\v ]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -62,7 +54,11 @@ function parseEntry(entry: unknown): LoreSearchItem {
   const link = bestLink(entry);
   const author = parseAuthor(entry);
   const updated = xmlString(xmlChild(entry, "updated"));
-  const content = xmlString(xmlChild(entry, "content")) || xmlString(xmlChild(entry, "summary"));
+  const contentNode = xmlChild(entry, "content");
+  const content = xmlString(contentNode) || xmlString(xmlChild(entry, "summary"));
+  // "html" carries the mail's escaped HTML source; "xhtml" carries elements already parsed at the
+  // XML level, whose text needs no second decode.
+  const htmlSource = /^(?:text\/)?html$/i.test(xmlAttribute(contentNode, "type").trim());
 
   let messageId = "";
   for (const candidate of [link, id]) {
@@ -83,7 +79,7 @@ function parseEntry(entry: unknown): LoreSearchItem {
     link,
     id,
     message_id: messageId,
-    snippet: htmlToText(content).slice(0, 2_000)
+    snippet: atomText(content, htmlSource).slice(0, 2_000)
   };
 }
 

@@ -1,5 +1,5 @@
 import type { ThreadRecord } from "./records.ts";
-import { parseSubject } from "./records.ts";
+import { parseSubject, truncationNote } from "./records.ts";
 import type { SeriesResult } from "./series.ts";
 import type { PatchStatus } from "./status.ts";
 
@@ -75,6 +75,13 @@ function patchOwnerOf(
   index: PatchIndex,
   cover: { message_id: string | null; clean: string } | null
 ): PatchStatus | null {
+  // The posting itself: a question asked in a patch's own body is about that patch. Checked before
+  // In-Reply-To because a patch replies to its cover letter, which would otherwise make every
+  // question asked in a patch body look like a cover-letter question (and so about no patch).
+  if (r.message_id) {
+    const own = index.byMessageId.get(r.message_id);
+    if (own) return own;
+  }
   if (r.in_reply_to) {
     const direct = index.byMessageId.get(r.in_reply_to);
     if (direct) return direct;
@@ -161,6 +168,8 @@ export function summarizeThread(
   statuses: PatchStatus[] = []
 ): ThreadSummary {
   const notes: string[] = [];
+  const truncated = truncationNote(records);
+  if (truncated) notes.push(truncated);
   const archiveFirst = records[0] ?? null;
   const archiveLast = records[records.length - 1] ?? null;
   // Time order comes from the Date headers. Archive order can differ (a series is archived in several batches).
@@ -235,14 +244,39 @@ export function summarizeThread(
     if (!Number.isNaN(q) && !Number.isNaN(c) && q !== c) return c > q;
     return candidate.index > question.index;
   };
+  /** Addresses are case-insensitive (RFC 5321): "Ann@X.org" and "ann@x.org" are one person. */
+  const askedBy = (r: ThreadRecord): string => (r.author_email || r.from_email).toLowerCase();
+  /**
+   * A status notice ("Applied, thanks!", "/pub/scm/... applied") states an outcome, it does not
+   * answer a question: counting one as the answer reported the maintainer as having answered a code
+   * question with a one-line "applied", and it made the "possibly_answered" state unreachable for
+   * exactly the case it describes.
+   */
+  const isStatusNotice = (r: ThreadRecord): boolean =>
+    r.applied_list.length > 0 || (r.verdicts.length > 0 && r.verdicts.every((v) => v.verdict === "applied"));
+  /**
+   * A reply answers this question only when it is about the same patch. Anything later on another
+   * patch of the series used to close it, so a question in patch 1/3 was "answered" by a reply
+   * titled 3/3. A question that belongs to no numbered patch (one asked on the cover letter) needs
+   * the same normalized subject instead.
+   */
+  const concernsSamePatch = (reply: ThreadRecord, question: ThreadRecord, questionOwnerIndex: number | null): boolean => {
+    const replyOwnerIndex = patchOwnerOf(reply, patchIndex, cover)?.index ?? null;
+    if (questionOwnerIndex !== null) return replyOwnerIndex === questionOwnerIndex;
+    const clean = question.subject_info.clean.toLowerCase();
+    return clean !== "" && reply.subject_info.clean.toLowerCase() === clean;
+  };
   for (const r of records) {
     if (r.questions.length === 0 || r.message_id === null || r.subject_info.isForward) continue;
+    const questionOwnerIndex = patchOwnerOf(r, patchIndex, cover)?.index ?? null;
     const answer = (repliesByParent.get(r.message_id) ?? [])
       .find((s) =>
         // A forward relays someone else's mail; it answers nothing.
         !s.subject_info.isForward
         && isLater(s, r)
-        && (s.author_email || s.from_email) !== (r.author_email || r.from_email));
+        && askedBy(s) !== askedBy(r)
+        && !isStatusNotice(s)
+        && concernsSamePatch(s, r, questionOwnerIndex));
     if (answer) {
       for (const question of r.questions) {
         answeredQuestions.push({

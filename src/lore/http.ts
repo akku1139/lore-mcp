@@ -3,6 +3,18 @@ import { LoreError, type LoreErrorKind } from "./types.ts";
 
 /** How much of an upstream response body is included in an error report. */
 export const ERROR_BODY_PREVIEW_BYTES = 4_096;
+
+/**
+ * Content-Length as a number, or null when the upstream did not declare one. `Number(null)` is 0,
+ * so reading the header directly made "no length declared" look like "an empty body", which turned
+ * the short-body check into dead code and let a Content-Length pre-check pass for a huge body.
+ */
+export function contentLengthOf(headers: Headers): number | null {
+  const raw = headers.get("content-length");
+  if (raw === null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
 const MAX_REPORTED_HEADERS = 40;
 const MAX_HEADER_VALUE_CHARS = 300;
 
@@ -121,12 +133,10 @@ export async function readPreview(
   let readError: LoreError | undefined;
   try {
     while (true) {
-      if (total >= maxBytes) {
-        truncated = true;
-        break;
-      }
       const { done, value } = await reader.read();
       if (done) break;
+      // Read first, then decide: a body that ends exactly on the budget is not truncated, and the
+      // old order (check the budget before reading) reported one that did.
       const remaining = maxBytes - total;
       if (value.byteLength > remaining) {
         chunks.push(value.subarray(0, remaining));
@@ -300,7 +310,9 @@ export function formatUpstreamReport(report: UpstreamReport): string {
   }
   if (report.body) {
     const text = new TextDecoder("utf-8", { fatal: false }).decode(report.body.bytes);
-    const note = report.body.truncated ? `, truncated to ${ERROR_BODY_PREVIEW_BYTES} bytes` : "";
+    // The cap is whatever the caller read with, not the constant this module happens to use: a
+    // preview read with a larger budget (the search page reads 16 KiB) must not claim 4 KiB.
+    const note = report.body.truncated ? `, truncated to ${report.body.bytes.byteLength} bytes` : "";
     lines.push(`Response body (${report.body.bytes.byteLength} bytes read${note}):`);
     lines.push("<<<");
     lines.push(text);
@@ -333,6 +345,20 @@ export interface ResponseContext {
   preview?: { bytes: Uint8Array; truncated: boolean; error?: LoreError } | undefined;
 }
 
+/** Hint for a failure whose status arrived but whose body did not. */
+const BODY_READ_FAILED_HINT =
+  "The status line arrived, but the body did not: this is a transport failure, so the same request may work on a retry.";
+
+/**
+ * The kind of failure that reading the body produced, when it is a transport failure. A timeout or a
+ * broken connection is a failure of the *read*, not of the HTTP status: reporting a timed-out body as
+ * "upstream_blocked, do not retry" tells the caller to give up on a request that never completed.
+ */
+function bodyReadFailureKind(body: { error?: LoreError | undefined }): LoreErrorKind | null {
+  const kind = body.error?.kind;
+  return kind === "timeout" || kind === "network" ? kind : null;
+}
+
 export async function assertUsableResponse(
   response: Response,
   label: string,
@@ -349,9 +375,12 @@ export async function assertUsableResponse(
   if (!response.ok) {
     const body = await readBody();
     const bodyIsHtml = looksLikeHtml(response, body.bytes);
+    // The status speaks for itself (404 not_found, 429 rate_limited, 5xx upstream_unavailable): a
+    // body that failed to arrive is detail on top of it, not a different failure.
+    const kind = kindForStatus(response.status, bodyIsHtml);
     throw new LoreError(
       formatUpstreamReport({
-        kind: kindForStatus(response.status, bodyIsHtml),
+        kind,
         label: `${label} failed with HTTP ${response.status}`,
         requestUrl,
         finalUrl: redirected,
@@ -362,7 +391,7 @@ export async function assertUsableResponse(
         body,
         hint: hintForStatus(response.status, response.headers, bodyIsHtml)
       }),
-      { kind: kindForStatus(response.status, bodyIsHtml) }
+      { kind }
     );
   }
 
@@ -370,6 +399,26 @@ export async function assertUsableResponse(
   const contentType = response.headers.get("content-type") ?? "";
   if (/^\s*text\/html\b/i.test(contentType)) {
     const body = await readBody();
+    const readKind = bodyReadFailureKind(body);
+    if (readKind !== null) {
+      // "upstream_blocked" is derived from the *body* looking like a challenge. When the body did not
+      // arrive, that claim cannot be made: the failure is the read, and it is retryable.
+      throw new LoreError(
+        formatUpstreamReport({
+          kind: readKind,
+          label: `${label} returned an HTML page (HTTP ${response.status}) whose body could not be read`,
+          requestUrl,
+          finalUrl: redirected,
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+          elapsedMs,
+          body,
+          hint: BODY_READ_FAILED_HINT
+        }),
+        { kind: readKind }
+      );
+    }
     throw new LoreError(
       formatUpstreamReport({
         kind: "upstream_blocked",
@@ -398,8 +447,8 @@ export async function checkedResponseBytes(
 ): Promise<Uint8Array> {
   await assertUsableResponse(response, label, requestUrl, { elapsedMs, signal });
 
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
+  const contentLength = contentLengthOf(response.headers);
+  if (contentLength !== null && contentLength > maximumBytes) {
     try { await response.body?.cancel(); } catch { /* best-effort cancellation */ }
     throw new LoreError(`${label}: Content-Length exceeds ${maximumBytes} bytes`, { kind: "response_too_large" });
   }

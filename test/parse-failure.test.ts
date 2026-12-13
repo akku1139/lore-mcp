@@ -40,9 +40,9 @@ describe("recoverHeaderFields", () => {
       "\n" +
       "Subject: this one is in the body and is not a header\n"
     ));
-    expect(recovered.message_id).toBe("<b@example.com>");
+    expect(recovered.message_id).toBe("b@example.com");
     expect(recovered.subject).toBe("a subject that was folded");
-    expect(recovered.in_reply_to).toBe("<p@example.com>");
+    expect(recovered.in_reply_to).toBe("p@example.com");
     expect(recovered.date).toBe("Mon, 1 Dec 2026 00:00:00 +0000");
   });
 
@@ -59,7 +59,7 @@ describe("a message the MIME parser rejects", () => {
     const page = await loadThreadPage("ok@example.com", {
       bodyMode: "full", includeQuoted: false, includeDiff: false, offset: 0, limit: 10, maxBodyChars: 100_000, maxTotalChars: 500_000
     });
-    const broken = page.messages.find((m) => m.message_id === "<deep@example.com>");
+    const broken = page.messages.find((m) => m.message_id === "deep@example.com");
     expect(broken).toBeDefined();
     expect(broken!.parse_error).toMatch(/nesting depth/);
     expect(broken!.subject).toBe("Deep one");

@@ -91,4 +91,36 @@ describe("what closes a question", () => {
     expect(summary.answered_questions).toHaveLength(1);
     expect(summary.answered_questions[0]).toMatchObject({ message_id: "q@x", answered_by_message_id: "l@x" });
   });
+
+  it("is not closed by a status notice answering the patch that asks it", () => {
+    // "Applied, thanks!" is a notice, not an answer: the question stays possibly_answered with the
+    // notice as evidence, instead of the summary claiming the maintainer answered a code question.
+    const question = msg("q@x", ["Dev", "dev@x"], "[PATCH 1/1] foo: fix", "Should we drop the lock here?");
+    const notice = msg("n@x", ["Maint", "m@x"], "Re: [PATCH 1/1] foo: fix",
+      "Applied, thanks!\n\n[1/1] foo: fix\n        commit: " + "a".repeat(40) + "\n", { inReplyTo: "p@x" });
+    const summary = summaryWith(question, [notice]);
+    expect(summary.answered_questions).toEqual([]);
+    expect(summary.open_questions[0]).toMatchObject({ state: "possibly_answered", evidence_message_id: "n@x" });
+  });
+
+  it("is not closed by a reply about a different patch of the series", () => {
+    const cover = msg("c3@x", ["Dev", "dev@x"], "[PATCH 0/2] foo: fix", "cover");
+    const one = msg("one@x", ["Dev", "dev@x"], "[PATCH 1/2] foo: one", "Should we drop the lock here?", { inReplyTo: "c3@x" });
+    const two = msg("two@x", ["Dev", "dev@x"], "[PATCH 2/2] foo: two", "two", { inReplyTo: "c3@x" });
+    const aboutTwo = msg("r3@x", ["Rev", "rev@x"], "Re: [PATCH 2/2] foo: two", "Looks fine to me.", { inReplyTo: "two@x" });
+    const records = recordsOf([cover, one, two, aboutTwo]);
+    const series = buildSeries(records, "one@x");
+    const summary = summarizeThread(records, series, "one@x", patchStatusesOf(records, series).patches);
+    expect(summary.answered_questions).toEqual([]);
+    expect(summary.open_questions[0]).toMatchObject({ message_id: "one@x", state: "open" });
+  });
+
+  it("is not closed by the asker replying to themselves under another spelling of their address", () => {
+    // Addresses are case-insensitive: "Ann@X.org" and "ann@x.org" are the same person.
+    const question = msg("q@x", ["Ann", "Ann@X.org"], "[PATCH 1/1] foo: fix", "Is this safe?", { inReplyTo: "p@x" });
+    const selfReply = msg("a@x", ["Ann", "ann@x.org"], "Re: [PATCH 1/1] foo: fix", "Adding the trace I promised.", { inReplyTo: "q@x" });
+    const summary = summaryWith(question, [selfReply]);
+    expect(summary.answered_questions).toEqual([]);
+    expect(summary.open_questions[0]?.state).toBe("open");
+  });
 });
