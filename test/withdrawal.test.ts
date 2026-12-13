@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { recordOf } from "../src/lore/records";
 import { buildSeries } from "../src/lore/series";
 import { patchStatusesOf } from "../src/lore/status";
 import { summarizeThread } from "../src/lore/summary";
 import type { ParsedLoreMessage } from "../src/lore/types";
+import { threadFixture } from "./fixtures";
 
 /**
  * The uprobes/x86 ENDBR series (lore.kernel.org), whose withdrawal mail was not read as a
@@ -40,67 +41,42 @@ const mail = (
   body_decoding: "as-is", body_undecodable: false, body_note: null, body, body_truncated: false, attachments: []
 });
 
-const WITHDRAWAL_BODY = `Hi all,
-
-I just noticed that a nearly identical patch was already posted last
-month and NAKed by Peter due to upcoming userspace IBT support [1].
-
-Please ignore and drop this series. Sorry for the noise!
-
-Out of curiosity, with userspace IBT in mind, is the expected direction
-for userspace tracers (perf, libbpf, etc.) to place function-entry
-uprobes past ENDBR (+4), or for the kernel to eventually reject/adjust
-probes on ENDBR (similar to kprobes)?
-
-[1] https://lore.kernel.org/all/20261112-uprobe-endbr-v1-1-284a47a5ae3e@gmail.com/
-
-Thanks,
-Zhengyi
-`;
-
-const threadMessages = (): ParsedLoreMessage[] => [
-  mail(COVER, "[PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP", "Cover letter.\n"),
-  mail(P1, "[PATCH 1/2] uprobes/x86: Emulate ENDBR as NOP", "Arch/x86/kernel/uprobes.c | 30 ++++++++++--\n", { inReplyTo: COVER }),
-  mail(P2, "[PATCH 2/2] selftests/bpf: Add uprobe trigger benchmarks on ENDBR64", "tools/testing/selftests/bpf | 36 +++++---\n", { inReplyTo: COVER }),
-  // The withdrawal: its parent was never archived, so In-Reply-To and References hold only a ghost ID.
-  mail(WITHDRAWAL, "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP", WITHDRAWAL_BODY, {
-    inReplyTo: GHOST, references: `<${GHOST}>`, date: "2026-12-13T10:11:21Z"
-  }),
-  mail(DAVID, "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP", "Did you consider detecting the ENDBR when adding the uprobe itself?\n", {
-    inReplyTo: COVER, from: ["David Laight", "david.laight.linux@gmail.com"], date: "2026-12-13T10:23:15Z"
-  }),
-  mail(FOLLOW_UP, "Re: [PATCH 0/2] uprobes/x86: Emulate ENDBR as NOP",
-    "I have withdrawn this series in another reply, which may not show up\non the list.\n\nBest regards,\nZhengyi\n", {
-      inReplyTo: DAVID, date: "2026-12-13T13:40:26Z"
-    })
-];
-
 describe("a series withdrawn in a mail that answers a missing message", () => {
-  const records = threadMessages().map((message, index) => recordOf(index, message));
-  const series = buildSeries(records, COVER);
-  const statuses = patchStatusesOf(records, series);
-
-  it("reads the withdrawal for what it is", () => {
-    const withdrawal = records.find((r) => r.message_id === WITHDRAWAL)!;
-    expect(withdrawal.verdicts.map((v) => v.verdict)).toContain("withdrawn");
-    expect(withdrawal.verdicts[0]!.line).toMatch(/ignore and drop this series/);
+  // The real thread, as saved from lore.kernel.org (test/fixtures/uprobe-endbr-withdrawn.mbox.gz):
+  // nine archived copies, six distinct messages, and a withdrawal whose parent the archive lacks.
+  let records: ReturnType<typeof recordOf>[] = [];
+  beforeAll(async () => {
+    records = (await threadFixture("uprobe-endbr-withdrawn.mbox.gz")).map((message, index) => recordOf(index, message));
   });
 
-  it("withdraws both patches of the series, not just the one whose title matches", () => {
+  it("withdraws both patches of the series, from both withdrawal mails", async () => {
+    const series = buildSeries(records, COVER);
+    const statuses = patchStatusesOf(records, series);
     expect(statuses.patches.map((p) => p.state)).toEqual(["withdrawn", "withdrawn"]);
     for (const patch of statuses.patches) {
-      expect(patch.evidence.some((e) => e.message_id === WITHDRAWAL && e.attribution === "series_reply")).toBe(true);
+      const ids = patch.evidence.map((e) => e.message_id);
+      expect(ids).toContain(WITHDRAWAL);
+      expect(ids).toContain(FOLLOW_UP);
+      expect(patch.evidence.every((e) => e.attribution === "series_reply")).toBe(true);
     }
   });
 
-  it("keeps the technical question the same mail asks", () => {
+  it("keeps the technical question the same mail asks, while the mail is a decision", async () => {
+    const series = buildSeries(records, COVER);
+    const statuses = patchStatusesOf(records, series);
     const summary = summarizeThread(records, series, COVER, statuses.patches);
     const question = summary.open_questions.find((q) => q.message_id === WITHDRAWAL);
     expect(question?.question).toMatch(/^Out of curiosity, with userspace IBT in mind, is the expected direction/);
-    // The withdrawal is a decision, not a question, even though the mail asks one.
     const entry = summary.timeline.find((t) => t.message_id === WITHDRAWAL)!;
     expect(entry.kind).toBe("decision");
     expect(summary.decisions.map((d) => `${d.verdict}:${d.message_id}`)).toContain(`withdrawn:${WITHDRAWAL}`);
+  });
+
+  it("does not read the withdrawal as a question about the cover letter only", () => {
+    const withdrawal = records.find((r) => r.message_id === WITHDRAWAL)!;
+    expect(withdrawal.verdicts[0]).toMatchObject({ verdict: "withdrawn", scope: "series" });
+    expect(withdrawal.in_reply_to).toBe(GHOST); // the parent is not in the archive
+    expect(withdrawal.references).toEqual([GHOST]);
   });
 });
 

@@ -27,6 +27,13 @@ for name, mid in threads.items():
 # One message in both encodings lore serves it: /raw is an mbox of one message (envelope line and
 # mboxrd quoting), the thread mbox is the same bytes with the separators of all its siblings.
 # parseLoreMessage() must decode the two identically, so keep the pair in step.
+# A thread whose withdrawal answers a Message-ID the archive never received, kept as a real t.mbox.gz
+# (the reply is in the thread, its parent is not; the series is withdrawn by that reply).
+withdrawn_mid = "20261213-uprobe-endbr-v1-0-fc7927b91c41@s.mail.nagoya-u.ac.jp"
+withdrawn = get(f"{LORE}/all/{urllib.parse.quote(withdrawn_mid, safe='')}/t.mbox.gz", "application/gzip")
+open(os.path.join(DEST, "uprobe-endbr-withdrawn.mbox.gz"), "wb").write(withdrawn)
+print("uprobe-endbr-withdrawn.mbox.gz", len(withdrawn))
+
 raw_mid = "2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com"
 raw_path = f"{LORE}/all/{urllib.parse.quote(raw_mid, safe='')}/raw"
 for name, path, accept in [
