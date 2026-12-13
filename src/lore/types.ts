@@ -9,6 +9,8 @@ export interface LoreSearchItem {
   id: string;
   message_id: string;
   snippet: string;
+  /** True when this entry is a relay's copy of the mail, so email is the relay's address. */
+  relay?: boolean;
 }
 
 export interface LoreSearchResult {
@@ -20,6 +22,11 @@ export interface LoreSearchResult {
   count: number;
   has_more: boolean;
   next_offset: number | null;
+  /**
+   * Entries dropped because another copy of the same Message-ID was already in the page. lore indexes
+   * a mail once per inbox it reached, so the same mail can be listed twice.
+   */
+  duplicates_removed: number;
   items: LoreSearchItem[];
   /** Present only when group_by_subject was requested. */
   groups?: SubjectGroup[];

@@ -13,11 +13,12 @@ import {
 import { buildSearchQuery, type SearchFilters } from "./query";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
 import { firstMessageId } from "./email";
+import { dedupeByIdentity, isRelayCopy, messageIdKey } from "./identity";
 import type { ParsedLoreMessage, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
 import { iterateMboxStream } from "./mbox-stream";
 import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest } from "./thread";
-import { normalizeMid, recordOf, type ThreadRecord } from "./records";
+import { recordOf, type ThreadRecord } from "./records";
 import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits";
 import { parseLoreMessage, recoverHeaderFields } from "./email";
 
@@ -121,18 +122,28 @@ export async function searchLore(input: SearchInput): Promise<LoreSearchResult> 
     upstream.cleanup();
   }
 
-  // lore does not report a total for Atom feeds, so "a full page" is the only signal for more results.
+  // lore does not report a total for Atom feeds, so "a full page" is the only signal for more
+  // results. It is decided on the entries lore returned, before duplicates are dropped, because the
+  // next page starts after them.
   const hasMore = items.length === input.limit;
+  const { items: unique, removed: duplicatesRemoved } = dedupeByIdentity(
+    items,
+    (item) => messageIdKey(item.message_id),
+    // Two copies of one mail (the relay's and the list's) differ only in the author: keep the one
+    // that names the author, so a search result does not report devnull+...@kernel.org as the poster.
+    (candidate, kept) => isRelayCopy(kept) && !isRelayCopy(candidate)
+  );
   return {
     list,
     query,
     offset: input.offset,
     limit: input.limit,
     total: null,
-    count: items.length,
+    count: unique.length,
     has_more: hasMore,
     next_offset: hasMore ? input.offset + input.limit : null,
-    items
+    duplicates_removed: duplicatesRemoved,
+    items: unique.map((item) => (isRelayCopy(item) ? { ...item, relay: true } : item))
   };
 }
 
@@ -233,8 +244,7 @@ function unparsedMessage(index: number, reason: string, bytes: Uint8Array): Pars
  * A message without a Message-ID cannot be matched, so it is kept as its own entry.
  */
 function dedupeKey(bytes: Uint8Array, index: number): string {
-  const id = firstMessageId(bytes);
-  return id ? (normalizeMid(id) ?? id.trim().toLowerCase()) : `#${index}`;
+  return messageIdKey(firstMessageId(bytes)) ?? `#${index}`;
 }
 
 async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: number): Promise<ParsedLoreMessage> {

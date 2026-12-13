@@ -76,6 +76,9 @@ export function createServer(): McpServer {
         "Search a Public Inbox mailing list on lore.kernel.org. Returns matching messages (Atom metadata and a short snippet). " +
         "Structured filters (from, to, cc, subject, after, before) are combined with the free-form Xapian query. " +
         "Results are in the order lore returns them (newest first by update time). An empty result is a normal response with count 0. " +
+        "One entry per Message-ID: lore indexes a mail once per inbox it reached, so a copy posted by a relay (B4 Relay) is dropped " +
+        "in favour of the author's copy and duplicates_removed says how many were merged; an entry with relay=true is a relay's copy " +
+        "(its email is the relay's address, not the author's). " +
         "Use has_more / next_offset to page. group_by_subject adds `groups`: hits bucketed by normalized subject " +
         "(patch tags and Re: folded). That is approximate by nature - lore's Atom feed has no thread id, so two " +
         "threads with the same subject land in one group and a reply with a changed subject is not joined.",

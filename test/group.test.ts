@@ -28,7 +28,7 @@ describe("lore_search grouping shape", () => {
     const { groupedSearchResult, GROUPING_NOTE } = await import("../src/lore/group");
     const result = groupedSearchResult({
       list: "linux-mediatek", query: "clk", offset: 0, limit: 10, total: null, count: 2,
-      has_more: false, next_offset: null,
+      has_more: false, next_offset: null, duplicates_removed: 0,
       items: [item("[PATCH v2] clk: fix", "p1", "2026-12-01T00:00:00Z"), item("Re: [PATCH v2] clk: fix", "r1", "2026-12-02T00:00:00Z")]
     });
     expect(result.groups).toHaveLength(1);
