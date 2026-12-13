@@ -1,5 +1,6 @@
 import PostalMime from "postal-mime";
 import { MAX_MESSAGE_BODY_CHARS, MAX_RAW_CHARS, MAX_THREAD_BODY_CHARS } from "./limits";
+import { normalizeMboxChunk } from "./mbox";
 import type { BodyDecoding, ParsedLoreMessage } from "./types";
 
 interface AddressLike {
@@ -96,7 +97,16 @@ export interface ParseOptions {
   includeRaw?: boolean;
 }
 
-export async function parseLoreMessage(bytes: Uint8Array, options: ParseOptions = {}): Promise<ParsedLoreMessage> {
+/**
+ * Parse one message of a lore response.
+ *
+ * Both lorem endpoints serve mboxrd: /raw is an mbox of one message and /t.mbox.gz is a whole mbox
+ * (see PublicInbox::Mbox). Normalizing here — envelope line off, body quoting reversed — means
+ * every caller gets the same bytes for the same message, and a new call path cannot forget it the
+ * way lore_get_message did.
+ */
+export async function parseLoreMessage(rawBytes: Uint8Array, options: ParseOptions = {}): Promise<ParsedLoreMessage> {
+  const bytes = normalizeMboxChunk(rawBytes);
   const email = await PostalMime.parse(bytes, {
     maxNestingDepth: 32,
     maxHeadersSize: 256 * 1024,

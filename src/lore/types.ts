@@ -1,3 +1,5 @@
+import type { SubjectGroup } from "./group";
+
 export interface LoreSearchItem {
   subject: string;
   author: string;
@@ -19,8 +21,9 @@ export interface LoreSearchResult {
   has_more: boolean;
   next_offset: number | null;
   items: LoreSearchItem[];
-  /** Present only when group_by_thread was requested. */
-  threads?: unknown[];
+  /** Present only when group_by_subject was requested. */
+  groups?: SubjectGroup[];
+  /** How `groups` was derived, in words the caller can quote back to a user. */
   grouping?: string;
 }
 

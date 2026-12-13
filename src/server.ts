@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { fetchRawMessage, loadThreadPage, loadThreadRecords, searchLore } from "./lore/client";
 import { parseLoreMessage } from "./lore/email";
-import { groupBySubject } from "./lore/group";
+import { groupedSearchResult } from "./lore/group";
 import { validateListName } from "./lore/message-id";
 import type { ThreadRecord } from "./lore/records";
 import { patchStatusResult, seriesResult, summaryResult } from "./lore/analysis";
@@ -75,7 +75,9 @@ export function createServer(): McpServer {
         "Search a Public Inbox mailing list on lore.kernel.org. Returns matching messages (Atom metadata and a short snippet). " +
         "Structured filters (from, to, cc, subject, after, before) are combined with the free-form Xapian query. " +
         "Results are in the order lore returns them (newest first by update time). An empty result is a normal response with count 0. " +
-        "Use has_more / next_offset to page. group_by_thread groups hits by normalized subject (approximate).",
+        "Use has_more / next_offset to page. group_by_subject adds `groups`: hits bucketed by normalized subject " +
+        "(patch tags and Re: folded). That is approximate by nature - lore's Atom feed has no thread id, so two " +
+        "threads with the same subject land in one group and a reply with a changed subject is not joined.",
       inputSchema: z.object({
         query: z.string().trim().max(2_048).optional().describe("Free-form Xapian query, e.g. 'dma-buf' or 's:\"patch\"'"),
         list: z.string().default("all").describe("Mailing list name, for example all, lkml, dri-devel"),
@@ -87,19 +89,16 @@ export function createServer(): McpServer {
         subject: z.string().trim().max(300).optional().describe("Subject phrase"),
         after: dateSchema.optional(),
         before: dateSchema.optional(),
-        group_by_thread: z.boolean().default(false).describe("Also return hits grouped by normalized subject (approximate)")
+        group_by_subject: z.boolean().default(false).describe("Also return hits grouped by normalized subject (approximate)"),
+        group_by_thread: z.boolean().default(false).describe("Deprecated alias of group_by_subject; it never grouped by thread")
       })
     },
     async (input) => {
       try {
         validateListName(input.list);
         const result = await searchLore({ ...input, list: input.list });
-        if (!input.group_by_thread) return toolJson(result);
-        return toolJson({
-          ...result,
-          grouping: "normalized_subject (approximate: lore Atom has no thread id; hits with other subjects are not joined)",
-          threads: groupBySubject(result.items)
-        });
+        if (!input.group_by_subject && !input.group_by_thread) return toolJson(result);
+        return toolJson(groupedSearchResult(result));
       } catch (error) {
         return toolError(error);
       }
@@ -111,7 +110,9 @@ export function createServer(): McpServer {
     {
       description:
         "Fetch and parse one message from lore.kernel.org. Accepts a Message-ID or a lore.kernel.org URL. " +
-        "Returns headers, decoded body and content metadata; use include_raw=false to omit the raw source.",
+        "Returns headers, decoded body and content metadata. lore serves the message as a one-message mbox, so the " +
+        "mbox envelope line is removed and the body's mboxrd \">From\" quoting is reversed; raw is therefore a plain " +
+        "RFC 5322 message. Use include_raw=false to omit it.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID, or https://lore.kernel.org/... message URL"),
         include_raw: z.boolean().default(true)
@@ -135,7 +136,9 @@ export function createServer(): McpServer {
         "Fetch one page of a thread from lore.kernel.org, in archive order. The mbox is streamed, so large threads work. " +
         "Defaults are low-context: body_mode=\"preview\", quoted replies and diffs omitted. " +
         "body_mode=\"headers\" for structure only, body_mode=\"full\" for complete bodies. " +
-        "To continue, call again with the same message_id and cursor set to next_cursor.",
+        "To continue, call again with the same message_id and cursor set to next_cursor. " +
+        "page_truncated means messages are missing from this page; body_truncated means a body here is cut short " +
+        "(see each message's body_omitted_reason); truncated is the old combined flag.",
       inputSchema: z.object({
         message_id: z.string().trim().min(1).max(4_096).describe("Message-ID, or https://lore.kernel.org/... message URL"),
         cursor: z.string().max(4_096).optional().describe("next_cursor from a previous call (send it here, not as message_id)"),

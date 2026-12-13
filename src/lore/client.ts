@@ -8,9 +8,7 @@ import {
   readPreview,
   readStreamWithLimit
 } from "./http";
-import { splitMboxrd, unescapeMboxrd } from "./mbox";
 import { buildSearchQuery, type SearchFilters } from "./query";
-import { parseThreadMessage } from "./email";
 import { loreMessageUrl, normalizeMessageId, validateListName } from "./message-id";
 import type { ParsedLoreMessage, LoreSearchResult } from "./types";
 import { LoreError } from "./types";
@@ -189,7 +187,7 @@ function unparsedMessage(index: number, reason: string): ParsedLoreMessage {
 
 async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: number): Promise<ParsedLoreMessage> {
   try {
-    return await parseLoreMessage(unescapeMboxrd(bytes), { bodyLimit, includeRaw: false });
+    return await parseLoreMessage(bytes, { bodyLimit, includeRaw: false });
   } catch (error) {
     return unparsedMessage(index, error instanceof Error ? error.message : "unknown error");
   }

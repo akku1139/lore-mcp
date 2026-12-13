@@ -22,3 +22,20 @@ describe("search grouping by normalized subject", () => {
     expect(groups[0]!.key).toBe("bar");
   });
 });
+
+describe("lore_search grouping shape", () => {
+  it("adds groups (not threads) and names the grouping honestly", async () => {
+    const { groupedSearchResult, GROUPING_NOTE } = await import("../src/lore/group");
+    const result = groupedSearchResult({
+      list: "linux-mediatek", query: "clk", offset: 0, limit: 10, total: null, count: 2,
+      has_more: false, next_offset: null,
+      items: [item("[PATCH v2] clk: fix", "p1", "2026-12-01T00:00:00Z"), item("Re: [PATCH v2] clk: fix", "r1", "2026-12-02T00:00:00Z")]
+    });
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups![0]!.members).toEqual(["p1", "r1"]);
+    expect(result).not.toHaveProperty("threads");
+    expect(result.grouping).toBe(GROUPING_NOTE);
+    expect(result.grouping).toMatch(/no thread id/);
+    expect(result.items).toHaveLength(2); // the ungrouped hits stay, nothing is dropped
+  });
+});

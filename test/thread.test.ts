@@ -61,7 +61,9 @@ describe("thread body controls", () => {
     for (const m of page.messages) {
       if (m.body !== null) expect(m.body.length).toBeLessThanOrEqual(300);
     }
-    expect(page.truncated).toBe(true);
+    expect(page.body_truncated).toBe(true);
+    expect(page.page_truncated).toBe(false); // the whole 33-message thread is on this page
+    expect(page.truncated).toBe(true); // deprecated alias
   });
 
   it("omits diffs by default and states how many lines were removed", async () => {
@@ -121,5 +123,54 @@ describe("MIME decoding on real threads", () => {
     expect(first.content_type).toMatch(/text\/plain/);
     expect(first.charset).not.toBeNull();
     expect(first.in_reply_to === null || typeof first.in_reply_to === "string").toBe(true);
+  });
+});
+
+describe("page_truncated is not body_truncated", () => {
+  it("a whole small thread in headers mode is complete: nothing missing, nothing cut", async () => {
+    const messages = await threadFixture("rnull-spdx.mbox.gz");
+    const page = buildThreadPage(messages[0]!.message_id!, messages, { ...base, bodyMode: "headers", limit: 50 });
+    expect(page.returned_count).toBe(page.total_count);
+    expect(page.has_more).toBe(false);
+    expect(page.next_cursor).toBeNull();
+    expect(page.page_truncated).toBe(false);
+    expect(page.body_truncated).toBe(false);
+    expect(page.body_truncated_count).toBe(0);
+    expect(page.truncated).toBe(false);
+  });
+
+  it("every message returned but bodies clipped says body_truncated, not page_truncated", async () => {
+    // The bug report's case: all messages came back, yet `truncated` was true because the
+    // 1,000-character preview had cut a body.
+    const messages = await threadFixture("rnull-spdx.mbox.gz");
+    const page = buildThreadPage(messages[0]!.message_id!, messages, { ...base, bodyMode: "full", limit: 50, maxBodyChars: 40 });
+    expect(page.returned_count).toBe(page.total_count);
+    expect(page.page_truncated).toBe(false);
+    expect(page.has_more).toBe(false);
+    expect(page.body_truncated).toBe(true);
+    expect(page.body_truncated_count).toBe(page.messages.filter((m) => m.body_truncated).length);
+    expect(page.body_truncated_count).toBeGreaterThan(0);
+    expect(page.truncated).toBe(true); // the alias still means "something is missing somewhere"
+  });
+
+  it("a window that starts late is page_truncated even when every body is complete", async () => {
+    const messages = await threadFixture("ccf-35-patch.mbox.gz");
+    const page = buildThreadPage(messages[0]!.message_id!, messages, {
+      ...base, bodyMode: "headers", offset: 10, limit: 10
+    });
+    expect(page.returned_count).toBe(10);
+    expect(page.has_more).toBe(true);
+    expect(page.page_truncated).toBe(true);
+    expect(page.body_truncated).toBe(false);
+  });
+
+  it("the last page of a long thread is page_truncated only because it starts late", async () => {
+    const messages = await threadFixture("ccf-35-patch.mbox.gz");
+    const page = buildThreadPage(messages[0]!.message_id!, messages, {
+      ...base, bodyMode: "headers", offset: 50, limit: 10
+    });
+    expect(page.has_more).toBe(false);
+    expect(page.returned_count).toBe(2);
+    expect(page.page_truncated).toBe(true);
   });
 });

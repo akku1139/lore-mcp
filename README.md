@@ -5,19 +5,19 @@ It deliberately does not mirror or index the archive. All search and message dat
 
 ## Tools
 
-- `lore_search`: Public Inbox Atom search. Free-form `query` plus structured filters `from`, `to`, `cc`, `subject`, `after`, `before` (mapped to `f:`, `t:`, `c:`, `s:`, `d:`). Pages with `limit` / `offset`; returns `has_more` and `next_offset`.
+- `lore_search`: Public Inbox Atom search. Free-form `query` plus structured filters `from`, `to`, `cc`, `subject`, `after`, `before` (mapped to `f:`, `t:`, `c:`, `s:`, `d:`). Pages with `limit` / `offset`; returns `has_more` and `next_offset`. `group_by_subject` adds `groups`: hits bucketed by normalized subject.
 - `lore_get_patch_series`: given a patch or cover letter, returns the series in order (cover letter, patches with trailers, missing numbers, base-commit, prerequisites, changelog and diffstat from the cover letter, other versions in the thread). Every value carries the Message-ID it came from.
 - `lore_get_patch_status`: estimates each patch's state (posted, under_review, changes_requested, queued, applied, possibly_applied, rejected, withdrawn, superseded, unknown) from thread evidence. Each state lists the supporting messages and how they were attributed (`direct_reply`, `subject_match`, `series_reply`). Series-wide replies never prove one patch; they give `possibly_applied`.
 - `lore_get_thread_summary`: first and last posts, participants, a timeline with a kind per message, decisions (applied / rejected / changes requested) and open questions, each with its Message-ID. Lists are capped and say so.
-- `lore_get_message`: fetches `/all/<Message-ID>/raw`, parses RFC 5322/MIME, and returns headers, decoded subject/addresses, body, and attachment metadata. Raw message text is included, capped at 100,000 characters.
-- `lore_get_thread`: fetches `/all/<Message-ID>/t.mbox.gz` and returns one page of messages in archive order. `body_mode` is `headers`, `preview` (default) or `full`; quoted replies and diffs are omitted unless requested; `max_body_chars` and `max_total_chars` bound the output; `next_cursor` continues the walk. Each message reports `body_decoding` and `body_undecodable`, so a withheld body is never returned as garbled text.
+- `lore_get_message`: fetches `/all/<Message-ID>/raw`, parses RFC 5322/MIME, and returns headers, decoded subject/addresses, body, and attachment metadata. Raw message text is included, capped at 100,000 characters. lore answers `/raw` with a one-message mbox, so the `From mboxrd@z ...` envelope line is removed and the body's `>From ` quoting is reversed; `raw` is a plain RFC 5322 message that re-parses to the same fields.
+- `lore_get_thread`: fetches `/all/<Message-ID>/t.mbox.gz` and returns one page of messages in archive order. `body_mode` is `headers`, `preview` (default) or `full`; quoted replies and diffs are omitted unless requested; `max_body_chars` and `max_total_chars` bound the output; `next_cursor` continues the walk. Each message reports `body_decoding` and `body_undecodable`, so a withheld body is never returned as garbled text. The page reports `page_truncated` (messages are missing from this page) and `body_truncated` / `body_truncated_count` (bodies cut short or withheld) separately; `truncated` is the old combined flag, kept for compatibility.
 
 `message_id` accepts either a raw Message-ID or an HTTPS URL on the exact host `lore.kernel.org`. Arbitrary URLs are never fetched. `list` is validated before it is used in the request path.
 
 ## Runtime limits
 
 - Upstream requests time out after 15 seconds.
-- Search: `group_by_thread` groups hits by normalized subject. This is approximate (lore's Atom has no thread id), and the response says so.
+- Search: `group_by_subject` groups hits by normalized subject (`group_by_thread` is a deprecated alias; it never grouped by thread). This is approximate — lore's Atom has no thread id, so equal subjects merge and a changed subject is not joined — and the response says so.
 - Atom response: read as a stream; only the requested entries are kept, and each entry's `<content>` is cut to a short snippet. A 32 MiB stream cap bounds the worst case.
 - Raw message: 16 MiB maximum fetched (one message is held in memory); the body and raw text returned to the tool are clipped independently (100,000 characters each).
 - Thread mbox: streamed. The guards are 32 MiB compressed and 64 MiB decompressed (time and CPU bounds, not memory: messages are parsed one at a time, and a page keeps at most 16 MiB of raw message bytes).
@@ -72,7 +72,7 @@ The Worker uses `DecompressionStream("gzip")`, which is part of the Workers runt
 ## Known differences / follow-up validation
 
 - The original Python implementation used a regex-based Atom parser and a small custom header parser. This port uses an XML parser and a MIME parser, so malformed-message recovery and normalization can differ; test representative archived messages before treating it as byte-for-byte equivalent.
-- Thread parsing reverses mboxrd `>From ` quoting in the message body. It returns archive order, but does not infer a reply tree.
+- Both message paths decode one message the same way, through `normalizeMboxChunk()` in `src/lore/mbox.ts`: the mbox envelope line is stripped and the body's mboxrd `>From ` quoting is reversed. A thread is returned in archive order, but no reply tree is inferred.
 - Attachment content is intentionally omitted; only metadata and decoded size are returned.
 - No alternate lore mirror is attempted. HTTP 404/429 and non-success upstream statuses are surfaced as tool errors.
 - The test suite covers URL validation, Atom extraction, and mboxrd splitting/unescaping. Live lore requests and a deployed Workers run are not performed by these tests.

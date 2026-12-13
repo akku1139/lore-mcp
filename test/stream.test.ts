@@ -4,7 +4,6 @@ import { MboxScanner, iterateMboxStream } from "../src/lore/mbox-stream";
 import { splitMboxrd } from "../src/lore/mbox";
 import { assembleThreadPage, buildThreadPage, threadWindow, type ThreadRequest } from "../src/lore/thread";
 import { parseThreadMessage } from "../src/lore/email";
-import { unescapeMboxrd } from "../src/lore/mbox";
 import { fixture, threadFixture } from "./fixtures";
 
 const FIXTURES = ["ccf-35-patch.mbox.gz", "powervr-sgx-v1.mbox.gz", "rnull-spdx.mbox.gz", "rtw88-smartchip.mbox.gz"];
@@ -60,7 +59,7 @@ describe("streaming mbox splitter", () => {
         if (message.index >= window.offset && message.index < window.offset + window.limit) kept.push(message.bytes);
       }
       const parsed = [];
-      for (const bytes of kept) parsed.push(await parseThreadMessage(unescapeMboxrd(bytes)));
+      for (const bytes of kept) parsed.push(await parseThreadMessage(bytes));
       const page_ = assembleThreadPage(root, total, window, parsed, request);
       streamed.push(...page_.messages.map((m) => m.message_id!));
       cursor = page_.next_cursor ?? undefined;

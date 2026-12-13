@@ -57,6 +57,16 @@ export interface ThreadPage {
   returned_count: number;
   has_more: boolean;
   next_cursor: string | null;
+  /** This page is not the whole thread: more messages follow, or the page starts after the first. */
+  page_truncated: boolean;
+  /** At least one body on this page is incomplete (clipped to a limit, or withheld). */
+  body_truncated: boolean;
+  /** How many of the returned messages have an incomplete body. */
+  body_truncated_count: number;
+  /**
+   * @deprecated Use page_truncated (messages missing) or body_truncated (bodies cut short).
+   * This is page_truncated || body_truncated, which cannot tell the two apart.
+   */
   truncated: boolean;
   body_mode: BodyMode;
   messages: ThreadMessageView[];
@@ -209,14 +219,14 @@ export function assembleThreadPage(
   let budget = request.maxTotalChars ?? THREAD_DEFAULTS.maxTotalChars;
 
   const views: ThreadMessageView[] = [];
-  let anyTruncated = false;
+  let bodiesTruncated = 0;
 
   for (const [position, message] of pageMessages.entries()) {
     const view = viewOf(offset + position, message);
     if (message.body_undecodable) {
       view.body_omitted_reason = "undecodable";
       views.push(view);
-      anyTruncated = true;
+      bodiesTruncated += 1;
       continue;
     }
     if (request.bodyMode === "headers") {
@@ -241,7 +251,7 @@ export function assembleThreadPage(
       view.body_omitted_reason = "total_budget_exhausted";
       view.body_truncated = text.length > 0;
       views.push(view);
-      anyTruncated = true;
+      if (view.body_truncated) bodiesTruncated += 1;
       continue;
     }
 
@@ -252,11 +262,13 @@ export function assembleThreadPage(
     view.body_chars = shown.length;
     view.body_truncated = truncated;
     budget -= shown.length;
-    if (truncated) anyTruncated = true;
+    if (truncated) bodiesTruncated += 1;
     views.push(view);
   }
 
   const nextCursor = hasMore ? encodeCursor({ o: end, m: rootMessageId, t: total }) : null;
+  const pageTruncated = hasMore || offset > 0;
+  const bodyTruncated = bodiesTruncated > 0;
 
   return {
     message_id: rootMessageId,
@@ -265,7 +277,10 @@ export function assembleThreadPage(
     returned_count: views.length,
     has_more: hasMore,
     next_cursor: nextCursor,
-    truncated: hasMore || anyTruncated,
+    page_truncated: pageTruncated,
+    body_truncated: bodyTruncated,
+    body_truncated_count: bodiesTruncated,
+    truncated: pageTruncated || bodyTruncated,
     body_mode: request.bodyMode,
     messages: views
   };

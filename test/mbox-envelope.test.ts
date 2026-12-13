@@ -1,0 +1,168 @@
+import { gunzipSync } from "node:zlib";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchRawMessage } from "../src/lore/client";
+import { parseLoreMessage } from "../src/lore/email";
+import { splitMboxrd, stripMboxEnvelope } from "../src/lore/mbox";
+import type { ParsedLoreMessage } from "../src/lore/types";
+import { fixture } from "./fixtures";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+afterEach(() => vi.unstubAllGlobals());
+
+/**
+ * THE MESSAGE-ID OF THE FIXTURE. lore serves /all/<id>/raw as an mbox of one message: public-inbox
+ * writes "From mboxrd@z Thu Jan  1 00:00:00 1970" and then the message (PublicInbox::Mbox::msg_hdr),
+ * and mboxrd-quotes the body (msg_body). raw-envelope.txt is a real /raw response kept byte for
+ * byte; raw-envelope-thread.mbox.gz is the real t.mbox.gz of the same thread.
+ */
+const RAW_FIXTURE_MESSAGE_ID = "<2587e8fc-018d-426a-8459-4e88e733a38c@rock-chips.com>";
+
+const isEnvelopeHeader = (header: { name: string }): boolean => header.name.startsWith("From mboxrd");
+
+async function mboxChunks(name: string): Promise<ParsedLoreMessage[]> {
+  const mbox = new Uint8Array(gunzipSync(fixture(name)));
+  const parsed: ParsedLoreMessage[] = [];
+  for (const chunk of splitMboxrd(mbox)) parsed.push(await parseLoreMessage(chunk));
+  return parsed;
+}
+
+describe("stripMboxEnvelope", () => {
+  it("removes the envelope line public-inbox writes", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const text = `From mboxrd@z Thu Jan  1 00:00:00 1970${eol}From: dev@example.com${eol}Subject: x${eol}${eol}body${eol}`;
+      expect(decoder.decode(stripMboxEnvelope(encoder.encode(text))))
+        .toBe(`From: dev@example.com${eol}Subject: x${eol}${eol}body${eol}`);
+    }
+  });
+
+  it("leaves a message without an envelope untouched", () => {
+    const cases = [
+      "From: dev@example.com\nSubject: x\n\nbody\n", // a From *header* is not an envelope
+      "Subject: x\n\nFrom the maintainer:\nFrom here on\n", // "From " lines in the body
+      "" // nothing to strip
+    ];
+    for (const text of cases) {
+      expect(decoder.decode(stripMboxEnvelope(encoder.encode(text)))).toBe(text);
+    }
+  });
+});
+
+describe("one message, the two ways lore serves it", () => {
+  it("lore_get_message's own path (fetch /raw, then parse) sees no envelope", async () => {
+    const body = fixture("raw-envelope.txt");
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(body.slice().buffer as ArrayBuffer, {
+        status: 200, headers: { "content-type": "text/plain; charset=UTF-8" }
+      })
+    ));
+    const { messageId, bytes } = await fetchRawMessage(
+      "https://lore.kernel.org/all/2587e8fc-018d-426a-8459-4e88e733a38c%40rock-chips.com/raw"
+    );
+    const parsed = await parseLoreMessage(bytes, { fallbackMessageId: messageId, includeRaw: true });
+    expect(parsed.headers.filter(isEnvelopeHeader)).toEqual([]);
+    expect(parsed.message_id).toBe(RAW_FIXTURE_MESSAGE_ID);
+    expect(parsed.raw!.startsWith("From mboxrd")).toBe(false);
+  });
+
+  it("parses the same whether it came from /raw or from the thread mbox", async () => {
+    const fromRaw = await parseLoreMessage(fixture("raw-envelope.txt"), { includeRaw: false });
+    const fromMbox = (await mboxChunks("raw-envelope-thread.mbox.gz"))
+      .find((message) => message.message_id === RAW_FIXTURE_MESSAGE_ID);
+    expect(fromMbox).toBeDefined();
+    expect(fromRaw).toEqual(fromMbox);
+  });
+
+  it("reports real headers, never the mbox envelope", async () => {
+    const parsed = await parseLoreMessage(fixture("raw-envelope.txt"), { includeRaw: false });
+    expect(parsed.headers.filter(isEnvelopeHeader)).toEqual([]);
+    expect(parsed.message_id).toBe(RAW_FIXTURE_MESSAGE_ID);
+    expect(parsed.subject).toMatch(/^Re: \[RFC\] PCIe host controller async probe/);
+    expect((parsed.from as { address?: string }).address).toBe("shawn.lin@rock-chips.com");
+    expect(parsed.headers.map((header) => header.name)).toContain("Authentication-Results");
+    expect(parsed.body.startsWith("Hi Hans")).toBe(true);
+  });
+
+  it("normalizes every message of a real thread, not just the raw one", async () => {
+    const parsed = await mboxChunks("raw-envelope-thread.mbox.gz");
+    expect(parsed.length).toBeGreaterThan(5);
+    for (const message of parsed) {
+      expect(message.headers.filter(isEnvelopeHeader), message.message_id ?? "?").toEqual([]);
+      expect(message.subject, message.message_id ?? "?").toBeTruthy();
+      expect(message.message_id).toMatch(/^<.+@.+>$/);
+    }
+  });
+
+  it("returns raw as a plain RFC 5322 message (no envelope, body unquoted)", async () => {
+    const parsed = await parseLoreMessage(fixture("raw-envelope.txt"), { includeRaw: true });
+    expect(parsed.raw).toBeDefined();
+    expect(parsed.raw!.startsWith("From mboxrd")).toBe(false);
+    expect(parsed.raw!.startsWith("Authentication-Results:")).toBe(true);
+    expect(parsed.raw_truncated).toBe(false);
+  });
+});
+
+describe("mboxrd body quoting in a single message", () => {
+  const wire = (body: string): Uint8Array => encoder.encode(
+    "From mboxrd@z Thu Jan  1 00:00:00 1970\n" +
+    "From: Dev <dev@example.com>\nSubject: quoting\nMessage-ID: <q@example.com>\n\n" + body
+  );
+
+  it("reverses one level of >From quoting, as the thread path always did", async () => {
+    // On the wire each of these lines carries one extra ">" (PublicInbox::Mbox::msg_body), so the
+    // author's "From the docs:" is served as ">From the docs:".
+    const parsed = await parseLoreMessage(wire(
+      ">From the docs:\n>>From a quoted line\n>>>From a doubly quoted line\nplain line\n"
+    ), { includeRaw: false });
+    expect(parsed.body).toBe("From the docs:\n>From a quoted line\n>>From a doubly quoted line\nplain line\n");
+  });
+
+  it("does not touch the headers", async () => {
+    const parsed = await parseLoreMessage(encoder.encode(
+      "From mboxrd@z Thu Jan  1 00:00:00 1970\n" +
+      "From: Dev <dev@example.com>\nSubject: >From the subject\nMessage-ID: <h@example.com>\n\nbody\n"
+    ), { includeRaw: false });
+    expect(parsed.subject).toBe(">From the subject");
+    expect(parsed.headers.some((header) => header.value === ">From the subject")).toBe(true);
+  });
+
+  it("unescapes a quoted block inside a MIME part", async () => {
+    const multipart = encoder.encode(
+      "From mboxrd@z Thu Jan  1 00:00:00 1970\r\n" +
+      "From: Dev <dev@example.com>\r\nSubject: quoted part\r\nMessage-ID: <m@example.com>\r\n" +
+      "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n" +
+      "--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
+      ">From the archive:\r\n>From line two\r\n" +
+      "\r\n--b--\r\n"
+    );
+    const parsed = await parseLoreMessage(multipart, { includeRaw: false });
+    expect(parsed.body).toContain("From the archive:");
+    expect(parsed.body).toContain("From line two");
+  });
+});
+
+describe("headers that used to be mistaken for the envelope", () => {
+  it("keeps every List-Id when a message was delivered to several lists", async () => {
+    const parsed = await parseLoreMessage(encoder.encode(
+      "From mboxrd@z Thu Jan  1 00:00:00 1970\n" +
+      "From: Dev <dev@example.com>\nSubject: cross-posted\nMessage-ID: <x@example.com>\n" +
+      "List-Id: <linux-mediatek.lists.infradead.org>\nList-Id: <linux-arm-kernel.lists.infradead.org>\n\nbody\n"
+    ), { includeRaw: false });
+    expect(parsed.mailing_list).toBe("<linux-mediatek.lists.infradead.org>");
+    expect(parsed.headers.filter((header) => header.name === "List-Id")).toHaveLength(2);
+  });
+
+  it("survives odd MIME headers without inventing a From header", async () => {
+    const parsed = await parseLoreMessage(encoder.encode(
+      "From mboxrd@z Thu Jan  1 00:00:00 1970\n" +
+      "From: Dev <dev@example.com>\nSubject: odd headers\nMessage-ID: <o@example.com>\n" +
+      "Date: not a date\nContent-Type: text/plain; charset=nonsense-charset\n" +
+      "Content-Transfer-Encoding: 8bit\n\nbody text\n"
+    ), { includeRaw: false });
+    expect(parsed.headers.filter(isEnvelopeHeader)).toEqual([]);
+    expect(parsed.subject).toBe("odd headers");
+    expect(parsed.charset).toBe("nonsense-charset");
+    expect(parsed.body).toContain("body text");
+  });
+});

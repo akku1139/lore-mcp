@@ -1,4 +1,6 @@
 const MBOX_SEPARATOR = "From mboxrd@z ";
+/** An mbox envelope line, as public-inbox writes it ("From mboxrd@z Thu Jan  1 00:00:00 1970"). */
+const MBOX_ENVELOPE_PREFIX = "From ";
 
 function startsWithAscii(bytes: Uint8Array, start: number, end: number, value: string): boolean {
   if (end - start < value.length) return false;
@@ -77,4 +79,31 @@ export function unescapeMboxrd(message: Uint8Array): Uint8Array {
   }
   output.set(message.subarray(inputOffset), outputOffset);
   return output;
+}
+
+/**
+ * Drop the mbox envelope line that public-inbox puts in front of every message it serves.
+ *
+ * PublicInbox::Mbox::msg_hdr() prefixes each message with
+ * "From mboxrd@z Thu Jan  1 00:00:00 1970" (plus the message's own CRLF) for both endpoints this
+ * server uses: /raw is an mbox of one message and t.mbox.gz is a whole mbox. Only the first line
+ * can be an envelope — a header always starts with a field name and "From:" is not "From " — so a
+ * message that has none is returned untouched. Mirrors PublicInbox::Eml::strip_from().
+ */
+export function stripMboxEnvelope(message: Uint8Array): Uint8Array {
+  let start = 0;
+  while (start < message.length && (message[start] === 0x0a || message[start] === 0x0d)) start += 1;
+  let lineEnd = start;
+  while (lineEnd < message.length && message[lineEnd] !== 0x0a) lineEnd += 1;
+  if (!startsWithAscii(message, start, lineEnd, MBOX_ENVELOPE_PREFIX)) return message;
+  return message.subarray(Math.min(lineEnd + 1, message.length));
+}
+
+/**
+ * Turn one message of a lore response into the bytes of a plain RFC 5322 message: strip the mbox
+ * envelope line and reverse the mboxrd ">From " quoting of the body. Every byte this server parses
+ * goes through this function, so no call path can decode a message differently from another.
+ */
+export function normalizeMboxChunk(message: Uint8Array): Uint8Array {
+  return unescapeMboxrd(stripMboxEnvelope(message));
 }
