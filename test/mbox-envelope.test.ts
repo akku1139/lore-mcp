@@ -1,6 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "./harness.ts";
-import { fetchRawMessage } from "../src/lore/client.ts";
+import { fetchRawMessage, parseRawMessage } from "../src/lore/client.ts";
 import { parseLoreMessage } from "../src/lore/email.ts";
 import { splitMboxrd, stripMboxEnvelope } from "../src/lore/mbox.ts";
 import type { ParsedLoreMessage } from "../src/lore/types.ts";
@@ -185,5 +185,89 @@ describe("headers that used to be mistaken for the envelope", () => {
     expect(parsed.body).toContain("a &lt; b");
     // "&amp;amp;" is the literal text "&amp;": one decode, not two.
     expect(parsed.body).toContain("&amp; c");
+  });
+});
+
+describe("a /raw response holding several inbox copies of one message", () => {
+  const MID = "20261213-mt6797-power-domains-v1-3-2bb5854f6ed2@protonmail.ch";
+  const SEP = "From mboxrd@z Thu Jan  1 00:00:00 1970\n";
+
+  // The B4 Relay endpoint archive (b4-sent.feeds.kernel.org): From is the author, the relay trail is
+  // X-Endpoint-Received plus the feed List-Id, and there is no X-Original-From / X-Mailing-List yet.
+  const relayArchive = [
+    "From: Ben Grisdale <bengris32@protonmail.ch>",
+    "Date: Sun, 13 Dec 2026 15:26:11 +0000",
+    "Subject: [PATCH 3/5] pmdomain: mediatek: Support separate SRAM control registers",
+    `Message-Id: <${MID}>`,
+    "X-Mailer: b4 0.16.0",
+    "X-Endpoint-Received: by B4 Relay for bengris32@protonmail.ch/20261018 with auth_id=1233",
+    "List-Id: B4 Relay Submissions <b4-sent.feeds.kernel.org>",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "On some SoCs, a power domain's SRAM bits live in separate registers.",
+    "",
+    "Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>",
+    ""
+  ].join("\n");
+
+  // The copy the list server delivered to mfd: From is the relay, X-Original-From names the author,
+  // and the list adds X-Mailing-List and the real List-Id. The relay prepends the author From to the body.
+  const listDelivery = [
+    "From: Ben Grisdale via B4 Relay <devnull+bengris32.protonmail.ch@kernel.org>",
+    "Date: Sun, 13 Dec 2026 15:26:11 +0000",
+    "Subject: [PATCH 3/5] pmdomain: mediatek: Support separate SRAM control registers",
+    "X-Mailing-List: mfd@lists.linux.dev",
+    "List-Id: <mfd.lists.linux.dev>",
+    "X-Endpoint-Received: by B4 Relay for bengris32@protonmail.ch/20261018 with auth_id=1233",
+    "X-Original-From: Ben Grisdale <bengris32@protonmail.ch>",
+    "Reply-To: bengris32@protonmail.ch",
+    "Content-Type: text/plain; charset=utf-8",
+    `Message-Id: <${MID}>`,
+    "",
+    "From: Ben Grisdale <bengris32@protonmail.ch>",
+    "",
+    "On some SoCs, a power domain's SRAM bits live in separate registers.",
+    "",
+    "Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>",
+    ""
+  ].join("\n");
+
+  const rawMbox = (order: "archive-first" | "list-first"): Uint8Array => {
+    const mbox = order === "archive-first"
+      ? SEP + relayArchive + SEP + listDelivery
+      : SEP + listDelivery + SEP + relayArchive;
+    return encoder.encode(mbox);
+  };
+
+  it("reports the list-delivered copy (real List-Id, X-Original-From), not the relay feed archive", async () => {
+    for (const order of ["archive-first", "list-first"] as const) {
+      const parsed = await parseRawMessage(MID, rawMbox(order), { includeRaw: false });
+      expect(parsed.message_id, order).toBe(MID);
+      expect(parsed.mailing_list, order).toBe("<mfd.lists.linux.dev>");
+      expect(parsed.original_from, order).toEqual({ name: "Ben Grisdale", address: "bengris32@protonmail.ch" });
+      expect((parsed.from as { address?: string }).address, order)
+        .toBe("devnull+bengris32.protonmail.ch@kernel.org");
+      expect(parsed.headers.find((h) => h.name.toLowerCase() === "x-mailing-list")?.value, order)
+        .toBe("mfd@lists.linux.dev");
+      expect(parsed.headers.find((h) => h.name.toLowerCase() === "list-id")?.value, order)
+        .toBe("<mfd.lists.linux.dev>");
+      // The second mbox copy used to be parsed as the tail of the first body, so its list/relay
+      // headers and envelope leaked into the text. After splitting, the body is just the patch.
+      expect(parsed.body, order).not.toMatch(/X-Mailing-List/i);
+      expect(parsed.body, order).not.toMatch(/X-Original-From/i);
+      expect(parsed.body, order).not.toMatch(/From mboxrd@z/);
+      expect(parsed.body, order).not.toMatch(/^List-Id:/im);
+      expect(parsed.body, order).not.toMatch(/devnull\+/i);
+      expect(parsed.body, order).not.toMatch(/b4-sent\.feeds\.kernel\.org/i);
+      expect(parsed.body, order).toContain("On some SoCs");
+      expect(parsed.body, order).toContain("Signed-off-by: Ben Grisdale");
+    }
+  });
+
+  it("leaves a single-copy /raw response on the unchanged single-message path", async () => {
+    const parsed = await parseRawMessage(MID, encoder.encode(SEP + relayArchive), { includeRaw: false });
+    expect(parsed.message_id).toBe(MID);
+    expect((parsed.from as { address?: string }).address).toBe("bengris32@protonmail.ch");
+    expect(parsed.original_from ?? null).toBeNull();
   });
 });

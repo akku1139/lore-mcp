@@ -19,7 +19,7 @@ import { isRelayCopy, messageIdKey } from "./identity.ts";
 import type { ParsedLoreMessage, LoreSearchItem, LoreSearchResult } from "./types.ts";
 import { LoreError } from "./types.ts";
 import { iterateMboxStream } from "./mbox-stream.ts";
-import { normalizeMboxChunk } from "./mbox.ts";
+import { normalizeMboxChunk, splitMboxrd } from "./mbox.ts";
 import { assembleThreadPage, parseBodyChars, threadWindow, type ThreadPage, type ThreadRequest, type ThreadWindow } from "./thread.ts";
 import { normalizeMid, parseSubject, recordOf, type ThreadRecord } from "./records.ts";
 import { MAX_PAGE_RAW_BYTES, MAX_MESSAGE_BODY_CHARS, MAX_COMPRESSED_MBOX_BYTES, MAX_DECOMPRESSED_MBOX_BYTES } from "./limits.ts";
@@ -356,6 +356,67 @@ async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: nu
 }
 
 /**
+ * The List-Id of the B4 Relay's own submission archive ("B4 Relay Submissions
+ * <b4-sent.feeds.kernel.org>"). That inbox records what the relay endpoint received; it is not the
+ * discussion list the patch was posted to, so its List-Id must not be reported as the message's list
+ * when a list-delivered copy also exists.
+ */
+const RELAY_FEED_LIST_RE = /b4-sent\.feeds\.kernel\.org/i;
+
+function hasHeaderName(message: ParsedLoreMessage, name: string): boolean {
+  const wanted = name.toLowerCase();
+  return message.headers.some((header) => header.name.toLowerCase() === wanted);
+}
+
+/**
+ * A copy archived by the relay endpoint rather than delivered to a discussion list: the B4 Relay
+ * submission feed, or a message carrying the relay's X-Endpoint-Received trail but no
+ * X-Mailing-List (the list server adds X-Mailing-List only when it delivers the mail to a list).
+ */
+function isRelayArchiveCopy(message: ParsedLoreMessage): boolean {
+  if (RELAY_FEED_LIST_RE.test(message.mailing_list ?? "")) return true;
+  return hasHeaderName(message, "x-endpoint-received") && !hasHeaderName(message, "x-mailing-list");
+}
+
+/**
+ * Score one inbox copy of a message by how far it is the list-delivered representation
+ * lore_get_message should report. The list-delivered copy carries X-Mailing-List, the real list
+ * List-Id and, for a relayed mail, X-Original-From; the relay's own submission archive carries the
+ * feed List-Id and none of the list headers. Copies that tie (a cross-post to several lists) keep
+ * the first, archive order.
+ */
+function copyDeliveryScore(message: ParsedLoreMessage): number {
+  let score = 0;
+  if (hasHeaderName(message, "x-mailing-list")) score += 3;
+  if (message.mailing_list && !isRelayArchiveCopy(message)) score += 1;
+  if (message.original_from) score += 1;
+  if (isRelayArchiveCopy(message)) score -= 3;
+  return score;
+}
+
+/**
+ * lore's /all/ view serves one mboxrd message per inbox the mail reached, so a cross-posted or
+ * relayed Message-ID can come back as several copies in one /raw response. Pick the copy delivered
+ * to the real list over the relay's submission archive. The chosen parsed copy keeps every header,
+ * so it reports the correct List-Id, X-Mailing-List and X-Original-From, and its body is not polluted
+ * by the other copies' headers and text.
+ */
+export function selectCanonicalCopy(copies: ParsedLoreMessage[]): ParsedLoreMessage {
+  if (copies.length === 0) throw new Error("selectCanonicalCopy requires at least one copy");
+  let best = copies[0]!;
+  let bestScore = copyDeliveryScore(best);
+  for (let i = 1; i < copies.length; i += 1) {
+    const candidate = copies[i]!;
+    const score = copyDeliveryScore(candidate);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
  * The /raw path, parsed with the same tolerance as the thread path: a message the MIME parser rejects
  * comes back with its recovered headers and `parse_error`, instead of escaping as an unclassified
  * error that the tool layer reports as "internal" for a malformed *upstream* mail. The same mail read
@@ -367,7 +428,18 @@ export async function parseRawMessage(
   options: { includeRaw: boolean }
 ): Promise<ParsedLoreMessage> {
   try {
-    return await parseLoreMessage(bytes, { fallbackMessageId: messageId, includeRaw: options.includeRaw });
+    // /all/<id>/raw is one mboxrd message per inbox the mail reached. A single copy (the usual case)
+    // takes the same single-message path as always; several copies (the B4 Relay submission archive
+    // plus the list-delivered copy, say) are split and the list-delivered one is chosen, instead of
+    // parsing only the first and leaving the rest embedded in its body.
+    const copies = splitMboxrd(bytes);
+    if (copies.length <= 1) {
+      return await parseLoreMessage(bytes, { fallbackMessageId: messageId, includeRaw: options.includeRaw });
+    }
+    const parsed = await Promise.all(
+      copies.map((chunk) => parseLoreMessage(chunk, { fallbackMessageId: messageId, includeRaw: options.includeRaw }))
+    );
+    return selectCanonicalCopy(parsed);
   } catch (error) {
     const recovered = unparsedMessage(0, error instanceof Error ? error.message : "unknown error", bytes);
     if (!options.includeRaw) return recovered;
