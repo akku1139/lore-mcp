@@ -1,5 +1,5 @@
 import type { SeriesResult, PatchView } from "./series.ts";
-import { parseSubject, type ThreadRecord, type Trailer, type VerdictHit } from "./records.ts";
+import { parseSubject, patchNumbersIn, type ReviewReport, type ThreadRecord, type Trailer, type VerdictHit } from "./records.ts";
 
 export type PatchState =
   | "applied"
@@ -56,6 +56,24 @@ export interface ReviewTag {
   kind?: "trailer" | "ai_review";
   /** For an ai_review: what the bot reported, by severity. */
   severities?: { critical: number; high: number; medium: number; low: number };
+}
+
+/**
+ * An automated review of the whole series: a cover-letter / series-wide reply. It is kept separate
+ * from the per-patch ReviewTag[] and from the verdict StatusEvidence[]. mentioned_patches are the
+ * patch numbers the report names; they are references for display, NOT an attribution to those
+ * patches, and they never create a per-patch review or move a patch's state.
+ */
+export interface SeriesReview {
+  kind: "ai_review";
+  message_id: string | null;
+  from: string;
+  date: string | null;
+  name: string;
+  value: string;
+  severities?: { critical: number; high: number; medium: number; low: number };
+  mentioned_patches: number[];
+  patch_total?: number | null;
 }
 
 export interface PatchStatus {
@@ -192,6 +210,8 @@ export interface StatusReport {
   series_evidence: StatusEvidence[];
   /** States supported by series_evidence. "applied" from a series-wide reply is reported as possibly_applied. */
   series_states: PatchState[];
+  /** Series-wide (cover-level) automated reviews, one per message; never duplicated onto patches[].reviews. */
+  series_reviews: SeriesReview[];
 }
 
 /**
@@ -206,6 +226,38 @@ function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
     seen.add(k);
     return true;
   });
+}
+
+/** The one-line findings summary an AI review reports, shared by per-patch and series reviews. */
+function aiReviewValue(report: ReviewReport): string {
+  const { findings, severities } = report;
+  return `${findings} finding${findings === 1 ? "" : "s"}: ` +
+    `critical ${severities.critical}, high ${severities.high}, medium ${severities.medium}, low ${severities.low}`;
+}
+
+/**
+ * Patch numbers named in prose ("Patches 1 and 3", "Patch 2 (..):"), unioned line by line with the
+ * generic clause parser. Unlike the slash-only mentioned_patch_numbers attribution field, this also
+ * reads the "Patch N" wording a series summary uses. Reference data for display only: never attribution.
+ */
+function proseMentionedPatches(lines: string[]): { indexes: number[]; total: number | null } {
+  const indexes = new Set<number>();
+  let total: number | null = null;
+  for (const line of lines) {
+    const found = patchNumbersIn(line);
+    for (const n of found.indexes) indexes.add(n);
+    if (total === null && found.total !== null) total = found.total;
+  }
+  return { indexes: [...indexes], total };
+}
+
+/** First non-empty author line of a message without a structured findings report (an aggregate mail). */
+function headlineOf(lines: string[]): string {
+  for (const line of lines) {
+    const t = line.trim();
+    if (t !== "") return t.length > 300 ? `${t.slice(0, 297)}...` : t;
+  }
+  return "Automated series review";
 }
 
 export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): StatusReport {
@@ -249,8 +301,23 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       && record.subject_info.clean.length > 0
       && memberSubjects.has(record.subject_info.clean.toLowerCase()));
 
+  // Senders that already provide a structured per-patch AI review in this series. A cover-level summary
+  // that carries no severity report of its own is only accepted as an AI series review when the same
+  // reviewer identity is corroborated by one of these; a human cover reply, or a bot-named sender with
+  // no structured review, is never promoted on the name alone.
+  const corroboratedReviewers = new Set<string>();
+  for (const r of others) {
+    if (!r.review_report || !inSeries(r)) continue;
+    if (coverMid !== null && r.in_reply_to === coverMid) continue; // cover-level, not a per-patch review
+    const email = (r.author_email || r.from_email || "").toLowerCase();
+    if (email) corroboratedReviewers.add(email);
+  }
+
   const series_evidence: StatusEvidence[] = [];
   const seriesKeys = new Set<string>();
+  // Series-wide AI reviews keyed by Message-ID: the per-patch loop sees a cover reply once per patch,
+  // and a relay copy can repeat the same id, so both collapse to one entry.
+  const seriesReviewReplies = new Map<string, { reply: ThreadRecord; report: ReviewReport | null }>();
   const patches: PatchStatus[] = series_patches.map((patch): PatchStatus => {
     const patchRecord = patch.message_id ? byMid.get(patch.message_id) ?? null : null;
     const evidence: StatusEvidence[] = [];
@@ -272,22 +339,40 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       // Trailers and automated reviews belong to the message, not to one verdict: they count when the
       // message talks about this patch rather than the series.
       const replyAttribution = attributionOf(reply, patch, patchRecord, cover);
-      if (replyAttribution !== null && replyAttribution !== "ambiguous" && replyAttribution !== "series_reply") {
+      const concreteReview = replyAttribution !== null
+        && replyAttribution !== "ambiguous"
+        && replyAttribution !== "series_reply";
+      if (concreteReview) {
         for (const trailer of reply.trailers.filter((t: Trailer) => /^(Reviewed-by|Acked-by|Tested-by)$/.test(t.name))) {
           reviews.push({ name: trailer.name, value: trailer.value, message_id: reply.message_id, kind: "trailer" });
         }
         // An automated review reports findings instead of a trailer. It is still a review of this
         // patch, and without it the patch looked untouched ("posted", reviews: []).
         if (reply.review_report) {
-          const { findings, severities } = reply.review_report;
           reviews.push({
             name: "AI review",
-            value: `${findings} finding${findings === 1 ? "" : "s"}: ` +
-              `critical ${severities.critical}, high ${severities.high}, medium ${severities.medium}, low ${severities.low}`,
+            value: aiReviewValue(reply.review_report),
             message_id: reply.message_id,
             kind: "ai_review",
-            severities
+            severities: reply.review_report.severities
           });
+        }
+      } else if (
+        // A cover-letter / series-wide reply cannot be attributed to one patch. Series identity
+        // (inSeries + cover/series_reply attribution) gates membership: the numbers a report names and
+        // a shared subject are not membership, so another series' summary in the same thread
+        // (attribution null, inSeries false) is never collected here.
+        inSeries(reply) &&
+        (replyAttribution === "series_reply" || replyAttribution === "ambiguous")
+      ) {
+        const ownReport = reply.review_report;
+        const senderEmail = (reply.author_email || reply.from_email || "").toLowerCase();
+        // An aggregate summary may carry no severity report of its own (the bot posts findings as
+        // separate patch replies). Accept it when it is itself a structured review, or when the same
+        // reviewer identity is corroborated by a structured per-patch review in this series.
+        const corroborated = ownReport !== null || corroboratedReviewers.has(senderEmail);
+        if (corroborated) {
+          seriesReviewReplies.set(reply.message_id ?? `#${reply.index}`, { reply, report: ownReport });
         }
       }
       // Each verdict is attributed on its own, so one mail can withdraw the series and change one
@@ -436,5 +521,22 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
   });
   const series_states = [...new Set(series_evidence.map((e) => e.state))]
     .sort((a, b) => PRIORITY.indexOf(a) - PRIORITY.indexOf(b));
-  return { patches, series_evidence, series_states };
+  const series_reviews: SeriesReview[] = [...seriesReviewReplies.values()].map(({ reply: r, report }) => {
+    // Prose references ("Patches 1 and 3", "Patch 2") for display; never attribution or state input.
+    const mentioned = proseMentionedPatches(r.own_lines);
+    const value = report ? aiReviewValue(report) : headlineOf(r.own_lines);
+    const entry: SeriesReview = {
+      kind: "ai_review",
+      message_id: r.message_id,
+      from: r.author_email || r.author_name || r.from_email || r.from_name,
+      date: r.date,
+      name: r.author_name || r.from_name || "AI review",
+      value,
+      mentioned_patches: mentioned.indexes,
+      ...(mentioned.total !== null ? { patch_total: mentioned.total } : {}),
+      ...(report?.severities ? { severities: report.severities } : {})
+    };
+    return entry;
+  });
+  return { patches, series_evidence, series_states, series_reviews };
 }

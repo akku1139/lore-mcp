@@ -225,7 +225,7 @@ export function createServer(): McpServer {
         "rejected, withdrawn, superseded or unknown. Every state lists its evidence with the Message-ID, the sender, and an attribution: " +
         "direct_reply (a reply to this patch), subject_match (a reply with the same title), named_patch (the message names this patch by number in this series, e.g. \"withdraw patch 1/2\"), applied_list (a [NN/TT] line of an applied notice " +
         "linked to this series, matched by number and full title), series_reply (a series-wide reply, such as a NAK to the cover letter, " +
-        "which rejects every patch). Series-wide replies appear once in series_evidence and are summarised in series_states. A forwarded message is never evidence. target is the requested patch, or the " +
+        "which rejects every patch). Series-wide replies appear once in series_evidence and are summarised in series_states. Cover-level automated reviews (an AI summary of the whole series, not a reply to one patch) appear once in series_reviews, kept separate from per-patch reviews and from verdict evidence; their mentioned_patches are the patch numbers the report names as references, not direct reviews of those patches, and they do not change patch or series states. A forwarded message is never evidence. target is the requested patch, or the " +
         "series posting with the same number when the requested message is a later resend (requested_is_later_posting is then true). " +
         "listed_in_applied_notice is true only when a notice names this patch with its full title. Read the evidence, not just the state.",
       inputSchema: z.object({

@@ -2,7 +2,7 @@ import { LoreError } from "./types.ts";
 import { parseSubject } from "./records.ts";
 import type { ThreadRecord } from "./records.ts";
 import { buildSeries, type SeriesResult } from "./series.ts";
-import { patchStatusesOf, type PatchStatus, type StatusEvidence } from "./status.ts";
+import { patchStatusesOf, type PatchStatus, type SeriesReview, type StatusEvidence } from "./status.ts";
 import { summarizeThread, type ThreadSummary } from "./summary.ts";
 
 /**
@@ -73,6 +73,7 @@ export interface PatchStatusResult {
   patches: PatchStatus[];
   series_states: string[];
   series_evidence: StatusEvidence[];
+  series_reviews: SeriesReview[];
 }
 
 export function patchStatusResult(allRecords: ThreadRecord[], messageId: string): PatchStatusResult {
@@ -112,7 +113,8 @@ export function patchStatusResult(allRecords: ThreadRecord[], messageId: string)
     target: posting,
     patches: report.patches,
     series_states: report.series_states,
-    series_evidence: report.series_evidence
+    series_evidence: report.series_evidence,
+    series_reviews: report.series_reviews
   };
 }
 

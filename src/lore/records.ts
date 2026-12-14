@@ -310,7 +310,7 @@ const PATCH_OBJECT_RE = /\b(?:this|the|that|my|our)\s+patch\b/i;
  * out of ("1/2" gives 2): the total says which series the numbers belong to when a thread holds more
  * than one of the same version.
  */
-function patchNumbersIn(text: string): { indexes: number[]; total: number | null } {
+export function patchNumbersIn(text: string): { indexes: number[]; total: number | null } {
   const match = /\bpatch(?:es)?\s+([0-9][0-9\s,/andto-]*)/i.exec(text);
   if (!match) return { indexes: [], total: null };
   // "patch 1 / 2" is a position, the way parseSubject() reads it. Splitting on whitespace alone
