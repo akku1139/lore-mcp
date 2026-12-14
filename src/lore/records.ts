@@ -119,11 +119,17 @@ export interface ReviewReport {
   severities: { critical: number; high: number; medium: number; low: number };
   /** How many findings the message announces or lists. */
   findings: number;
+  /** True for an explicit zero-finding completion ("reviewed ... found no issues"). */
+  clean?: boolean;
 }
 
 const SEVERITY_RE = /\[(?:Severity:\s*)?(Critical|High|Medium|Low)\]/i;
 const SEVERITY_BULLET_RE = /^\s*[-*]\s*\[(Critical|High|Medium|Low)\]/i;
 const AI_REVIEW_SUMMARY_RE = /\b(?:ai|automated)\s+(?:code\s+)?review\b[^\n]*?\b(\d+)\s+(?:potential\s+)?issues?\b/i;
+// A standalone completion verdict such as "Sashiko has reviewed this patch and found no issues."
+// Tied to the reviewed/found sentence so a multi-patch summary bullet ("Patches 1 and 3: no issues
+// found.") is not mistaken for a clean review of the whole series.
+const AI_REVIEW_CLEAN_RE = /\b(?:has\s+)?reviewed\b[^.\n]{0,160}?\bfound\s+(?:no|0|zero)\s+(?:potential\s+)?(?:issues?|findings?)\b/i;
 
 /**
  * A reply that is an automated review of the patch it answers. These bots report findings as
@@ -138,6 +144,7 @@ export function reviewReportOf(lines: string[]): ReviewReport | null {
   let bullets = 0;
   let markers = 0;
   let announced: number | null = null;
+  let clean = false;
   for (const line of lines) {
     const bullet = SEVERITY_BULLET_RE.exec(line);
     if (bullet) {
@@ -153,12 +160,14 @@ export function reviewReportOf(lines: string[]): ReviewReport | null {
     }
     const summary = AI_REVIEW_SUMMARY_RE.exec(line);
     if (summary) announced = Number(summary[1]);
+    if (AI_REVIEW_CLEAN_RE.test(line)) clean = true;
   }
   // The opening list counts the findings; the "[Severity: X]" sections are the same findings again,
   // so take one or the other rather than adding them up.
   if (bullets > 0) return { severities: fromBullets, findings: bullets };
   if (markers > 0) return { severities: fromMarkers, findings: markers };
   if (announced !== null && announced > 0) return { severities: none, findings: announced };
+  if (clean) return { severities: none, findings: 0, clean: true };
   return null;
 }
 
@@ -171,7 +180,6 @@ export function ownLines(body: string): string[] {
 
 /** A line that starts a new sentence, so it cannot be a wrapped continuation of the one above. */
 const STARTS_NEW_BLOCK_RE = /^(?:[-*+>]\s|\[|\d+[.)]\s)/;
-const ENDS_SENTENCE_RE = /[.:;!?]\s*$/;
 const TRAILER_LIKE_RE = new RegExp(`^\\s*(?:${TRAILER_NAMES.join("|")}):`, "i");
 
 /**
@@ -179,22 +187,68 @@ const TRAILER_LIKE_RE = new RegExp(`^\\s*(?:${TRAILER_NAMES.join("|")}):`, "i");
  * line that ends in "?" turned "Does X omit the required Y clock for\nmediatek,foo?" into
  * "mediatek,foo?" — the subject of the question was lost, which is the one part needed to answer it.
  */
+/** A "?" that ends a prose question: followed by whitespace or end of text. Skips a URL query "?"
+ *  (glued to the next token) while matching a line-final "right?" and an inline "returns NULL?  If". */
+const QUESTION_END_RE = /\?(?=\s|$)/g;
+
+/** Leading finding header ("[Severity: Low]", "- [Medium] tag", "1.", a quoted mark), not prose. */
+function stripQuestionPrefix(text: string): string {
+  return text
+    .replace(/^\s*\[\s*Severity\s*:[^\]]*\]\s*/i, "")
+    .replace(/^\s*\[\s*[^\]]*\]\s*/, "")
+    .replace(/^\s*[-*+]\s+(?:\[[^\]]*\]\s*)?/, "")
+    .replace(/^\s*\d+[.)]\s+/, "")
+    .replace(/^\s*>\s?/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function questionsOf(lines: string[], mask: boolean[] = []): string[] {
-  const questions: string[] = [];
-  for (const [index, line] of lines.entries()) {
-    if (isDiffLine(line, mask[index] ?? false)) continue;
-    if (!/\?\s*$/.test(line.trim())) continue;
-    const parts = [line.trim()];
-    for (let back = index - 1; back >= 0 && parts.length < 8; back -= 1) {
-      const previous = lines[back]!;
-      const trimmed = previous.trim();
-      if (trimmed === "" || isDiffLine(previous, mask[back] ?? false)) break;
-      if (STARTS_NEW_BLOCK_RE.test(trimmed) || TRAILER_LIKE_RE.test(trimmed)) break;
-      if (ENDS_SENTENCE_RE.test(trimmed)) break;
-      parts.unshift(trimmed);
+  // Reconstruct hard-wrapped prose into paragraphs. Quoted reply lines ("> ..."), diff/code and
+  // trailers are not the author's question text; blank lines, headers and trailers end a block.
+  const paragraphs: string[] = [];
+  let buf: string[] = [];
+  const flush = () => {
+    if (buf.length > 0) {
+      const text = buf.join(" ").replace(/\s+/g, " ").trim();
+      if (text) paragraphs.push(text);
+      buf = [];
     }
-    const question = parts.join(" ").replace(/\s+/g, " ").slice(0, 300);
-    if (!questions.includes(question)) questions.push(question);
+  };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    // Quoted/diff/code context is not the author's prose: ">" reply quotes, diff/code lines, and the
+    // tab- or space-indented excerpts some bots use instead of ">" (a ternary "?" in such code must
+    // not be read as a prose question). The author's own replies and format=flowed wrap start at col 0.
+    const indentedContext = /^(?:\t| {2,})/.test(line);
+    if (isDiffLine(line, mask[i] ?? false) || /^\s*>/.test(line) || indentedContext) { flush(); continue; }
+    if (trimmed === "" || TRAILER_LIKE_RE.test(trimmed)) { flush(); continue; }
+    if (STARTS_NEW_BLOCK_RE.test(trimmed)) {
+      // Close the previous paragraph and start a new block with this header; a marker that itself
+      // ends in "?" ("- Does X?") is still captured after prefix stripping.
+      flush();
+      buf = [trimmed];
+      continue;
+    }
+    buf.push(trimmed);
+  }
+  flush();
+
+  // Each prose "?" terminates one question; wrapped context is joined and inline marks are found.
+  const questions: string[] = [];
+  for (const para of paragraphs) {
+    QUESTION_END_RE.lastIndex = 0;
+    let start = 0;
+    let m: RegExpExecArray | null;
+    while ((m = QUESTION_END_RE.exec(para)) !== null) {
+      const end = m.index + 1; // include the '?'
+      const q = stripQuestionPrefix(para.slice(start, end));
+      start = end;
+      if (q.length >= 4 && /[A-Za-z]/.test(q) && q.endsWith("?") && !/^https?:\/\//i.test(q)) {
+        if (!questions.includes(q)) questions.push(q);
+      }
+    }
   }
   return questions;
 }

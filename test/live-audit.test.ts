@@ -109,7 +109,7 @@ describe("questions that wrap over several lines", () => {
   it("starts a new question at a bullet", () => {
     const body = "Two things:\n- is this needed?\n- what about v2?";
     expect(recordOf(0, parsed("q@example.com", ["A", "a@example.com"], "Re: [PATCH] foo", body)).questions)
-      .toEqual(["- is this needed?", "- what about v2?"]);
+      .toEqual(["is this needed?", "what about v2?"]);
   });
 });
 
@@ -139,6 +139,18 @@ describe("an automatic review is a review", () => {
       severities: { high: 1 }
     });
     expect(status.reviews[0]!.value).toMatch(/1 finding: critical 0, high 1/);
+  });
+
+  it("records a zero-finding completion as review history without marking it under_review", () => {
+    const clean = parsed("clean@example.com", ["Sashiko", "sashiko-bot@kernel.org"],
+      "Re: [PATCH 1/1] memory: mtk-smi: Add MT6983 support",
+      "Sashiko has reviewed this patch and found no issues.", "p@example.com");
+    const records = [cover, patch, clean].map((m, i) => recordOf(i, m));
+    const series = buildSeries(records, "p@example.com");
+    const status = patchStatusesOf(records, series).patches[0]!;
+    expect(status.reviews).toHaveLength(1);
+    expect(status.reviews[0]).toMatchObject({ kind: "ai_review", clean: true, value: "no issues found" });
+    expect(status.state).toBe("posted");
   });
 
   it("is not called a question in the timeline", () => {

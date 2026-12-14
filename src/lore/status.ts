@@ -56,6 +56,8 @@ export interface ReviewTag {
   kind?: "trailer" | "ai_review";
   /** For an ai_review: what the bot reported, by severity. */
   severities?: { critical: number; high: number; medium: number; low: number };
+  /** True for an explicit zero-finding completion; recorded as history, not an open review state. */
+  clean?: boolean;
 }
 
 /**
@@ -351,12 +353,14 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
         // An automated review reports findings instead of a trailer. It is still a review of this
         // patch, and without it the patch looked untouched ("posted", reviews: []).
         if (reply.review_report) {
+          const rep = reply.review_report;
           reviews.push({
             name: "AI review",
-            value: aiReviewValue(reply.review_report),
+            value: rep.clean ? "no issues found" : aiReviewValue(rep),
             message_id: reply.message_id,
             kind: "ai_review",
-            severities: reply.review_report.severities
+            severities: rep.severities,
+            ...(rep.clean ? { clean: true } : {})
           });
         }
       } else if (
@@ -491,7 +495,9 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
     const states = new Set<PatchState>();
     for (const e of evidence) states.add(e.state);
     if (supersededBy) states.add("superseded");
-    if (reviews.length > 0) states.add("under_review");
+    // A zero-finding completion is review history, not an open/unresolved state; finding-bearing
+    // reviews mark the patch active.
+    if (reviews.some((rv) => !rv.clean)) states.add("under_review");
     if (states.size === 0) states.add("posted");
 
     // Prefer an applied record that carries its commit (the notice's own line) over a bare verdict.

@@ -1,0 +1,88 @@
+From mboxrd@z Thu Jan  1 00:00:00 1970
+Authentication-Results: smtp.subspace.kernel.org; arc=none smtp.remote-ip=100.103.45.18
+ARC-Seal: i=1; d=subspace.kernel.org; s=arc20261015; a=rsa-sha256; cv=none;
+	t=1797248943;
+	b=qmPEF/fJqax6xDyR5psGRs0VRDxudgU3+u8J00rf0YxHYCRAjqw2jJaXs9mbHM24ixuk
+	 q9HsnhGko7J1UBz0UskThJ9EtfxWnP/Rszsh9+BZ3sgJ9wURSMF7EzG02/pIYMaWcVmFo
+	 Rl3/PT3r2KT3aAmvjH1GE3FQMaXZecjKAulS5XZzvmRETJoz4G357djhQJoUEdaDuPuzT
+	 FyxZoqqzo16k7JbWxjNxP/huRN7ZaAgXbY/6n9PZ9qM9EIbws545gEhkIzMepgr21V6py
+	 FYoB1k3Z5CQ2rQX6j9rkVwMG1uAU9qt+p6adPRlL6MpdtUj/0OnDUEM9W/wEmWNK6Yg==
+ARC-Message-Signature: i=1; d=subspace.kernel.org; s=arc20261015;
+	a=rsa-sha256; c=relaxed/relaxed; t=1797248943;
+	h=Received:DKIM-Signature:Message-ID:From:Subject:Reply-To:To:Cc:
+	 In-Reply-To:References:Content-Type:Content-Transfer-Encoding:
+	 MIME-Version:Date;
+	bh=ZYekpZNyia23d+05ySl5ow6wiRg0M/fAwNjxTCQGXvY=;
+	b=x3qKjYepbULoSop00aLsbzZBGWaTb37rjSucRp3UD2PYa/QY82SPwq4eZhExS3IivG4B
+	 NqmNVhgSm5iSiKldzeKuiegwNpS9/HC/916Jgvgc+NGsZiCoC2E0RnAQ0JKn2MibBkAGm
+	 TZeFiAAFqgbkUHOEM6j/e+AoVqgN89jiOXw60BkND/4N0/QPaIkgbw6cLTEWMK5aO4GGx
+	 33tYPTlxIRhxU726fmSI1YQFF6dzSXuR0s9TvYkbvYIz2qRi5ihDuu5p8k9Tpwy1BgIjX
+	 tNJCaEz8Nvr7kuPkNN7d1R/4LbMz5AIQ3NbRV/9lsxh++J3TSpUfmH+Pi7sMO/I92tg==
+ARC-Authentication-Results: i=1; smtp.subspace.kernel.org; 
+	dkim=pass header.d=kernel.org header.i=@kernel.org header.a=rsa-sha256 header.s=k20260515 header.b=EVQrIux3;
+	arc=none smtp.remote-ip=100.103.45.18
+Received: from smtp.kernel.org (quasi.space.kernel.org [100.103.45.18])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	 key-exchange X25519 server-signature ECDSA (prime256v1))
+	(No client certificate requested)
+	by smtp.subspace.kernel.org (Postfix) with ESMTPS id 93039606A31D
+	for <linux-rtc@vger.kernel.org>; Mon, 14 Dec 2026 11:49:03 +0000 (UTC)
+Authentication-Results: smtp.subspace.kernel.org;
+	dkim=pass (2048-bit key) header.d=kernel.org header.i=@kernel.org header.a=rsa-sha256 header.s=k20260515 header.b=EVQrIux3
+Received: by smtp.kernel.org (Postfix) with ESMTPSA id 506B81F01563;
+	Mon, 14 Dec 2026 11:49:03 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=kernel.org;
+	s=k20260515; t=1797248943;
+	bh=ZYekpZNyia23d+05ySl5ow6wiRg0M/fAwNjxTCQGXvY=;
+	h=From:Subject:Reply-To:To:Cc:In-Reply-To:References:Date;
+	b=EVQrIux3OhQNED6Ujy7jpUTGVrBm0uq9Lo08q0ldO7nHsyeO03nEIL4uO/NdvrBAa
+	 3I8gh+dxX/6QMa2URKBNHkF6ys6/xxHGWOau75ySjRgnc3D8fDKX20EnMXL7FFxNxt
+	 Rzua608OvAOJCE7P9RX76DE2w/Zp+yxfUL8HTXzGAgw7Mn2ahn+gNQPkqenOOtey44
+	 5fvHZlvx/9qKgAoJ1twYsv3rV+ZDg74FJBv9Zc9AV8NVTZEbVWpVZYOXVmeXeWMCPO
+	 enhzMcEr84dDXVI9AVTxlbxwBG6yzZ9BKlRg/udDy87TY5p3S4Aw3bVuVavjYdEwCS
+	 nfGkKKxM4f1fQ==
+Message-ID: <sashiko-outbox-268482@kernel.org>
+From: sashiko-bot@kernel.org
+Subject: Re: [PATCH] rtc: sh: free the alarm IRQ before disabling the clock
+Reply-To: sashiko-reviews@lists.linux.dev
+To: "Teng Wu" <wutengaa@gmail.com>, linux-rtc@vger.kernel.org
+Cc: "Alexandre Belloni" <alexandre.belloni@bootlin.com>
+In-Reply-To: <20261214113557.1247693-1-wutengaa@gmail.com>
+References: <20261214113557.1247693-1-wutengaa@gmail.com>
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+X-Mailing-List: linux-rtc@vger.kernel.org
+List-Id: <linux-rtc.vger.kernel.org>
+List-Post: <mailto:linux-rtc@vger.kernel.org>
+List-Help: <mailto:linux-rtc+help@vger.kernel.org>
+List-Subscribe: <mailto:linux-rtc+subscribe@vger.kernel.org>
+List-Unsubscribe: <mailto:linux-rtc+unsubscribe@vger.kernel.org>
+List-Owner: <mailto:linux-rtc+owner@vger.kernel.org>
+Precedence: list
+MIME-Version: 1.0
+Date: Mon, 14 Dec 2026 11:49:02 +0000
+
+> sh_rtc_remove() disables the RTC module clock while the alarm interrupt
+> handler is still registered: devm_request_irq() hands the IRQ to devres,
+> and devres_release_all() only runs after ->remove() has returned.  An
+> alarm interrupt delivered in that window runs sh_rtc_alarm() with the
+> clock already disabled, and the handler reads and writes the RTC
+> registers.  On SH/RZ the RTC module clock is gated by the SoC clock
+> controller (CPG).  Accessing the RTC registers while that clock is
+> stopped is not allowed, and may hang the bus.
+>=20
+> Free the IRQ explicitly before disabling the clock, so that no handler
+> can run past that point.  devm_free_irq() also removes the devres entry,
+> so the later devres cleanup does not free it a second time.
+>=20
+> Reported-by: Yuanfu Xie <yuanfuxie@stu.pku.edu.cn>
+> Fixes: 0209affa6eef ("rtc: rtc-sh: use devm_*() functions")
+> Cc: stable@vger.kernel.org
+> Signed-off-by: Teng Wu <wutengaa@gmail.com>
+
+Sashiko has reviewed this patch and found no issues.
+
+--=20
+Sashiko AI review =C2=B7 https://sashiko.dev/#/patchset/20261214113557.1247=
+693-1-wutengaa@gmail.com?part=3D1
+
