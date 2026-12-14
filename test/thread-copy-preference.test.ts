@@ -45,6 +45,16 @@ const listCopy = [
   ""
 ].join("\n");
 
+/** 40 nested multipart levels; postal-mime's limit is 32, so this message cannot be parsed. */
+function deeplyNested(id: string): string {
+  let body = "deep body\n";
+  for (let i = 39; i >= 0; i -= 1) {
+    body = `--b${i}\nContent-Type: multipart/mixed; boundary="b${i + 1}"\n\n${body}\n--b${i}--\n`;
+  }
+  return `Message-ID: <${id}>\nSubject: Deep one\nFrom: Dev <dev@example.com>\n` +
+    `Date: Mon, 1 Dec 2026 00:00:00 +0000\nContent-Type: multipart/mixed; boundary="b0"\n\n${body}`;
+}
+
 function stubThreadMbox(messages: string[]): void {
   const gz = gzipSync(encoder.encode(messages.map((m) => SEP + m).join("")));
   // Copy into an exact standalone ArrayBuffer: a small gzipSync Buffer can be a view into Node's
@@ -86,5 +96,40 @@ describe("B4 relay copy preference in the thread stream", () => {
     expect(r.from_email).toBe("devnull+bengris32.protonmail.ch@kernel.org");
     // X-Original-From is applied to the author even though the archived From is the relay.
     expect(r.author_email).toBe("bengris32@protonmail.ch");
+  });
+
+  it("keeps the valid first copy when the better-scoring duplicate fails to parse", async () => {
+    // First copy: the valid relay archive (lower delivery score). Second copy: list-delivered
+    // headers (higher score) but a body the MIME parser rejects (nesting-depth limit).
+    const brokenList = deeplyNested(PATCH_ID).replace(
+      "Subject: Deep one\n",
+      "Subject: [PATCH 1/1] foo: fix the thing\n" +
+        `In-Reply-To: <${COVER_ID}>\nReferences: <${COVER_ID}>\n` +
+        "X-Original-From: Ben Grisdale <bengris32@protonmail.ch>\n" +
+        "X-Mailing-List: mfd@lists.linux.dev\n" +
+        "List-Id: <mfd.lists.linux.dev>\n" +
+        "X-Endpoint-Received: by B4 Relay for bengris32@protonmail.ch\n"
+    );
+    stubThreadMbox([sentCopy, brokenList]);
+
+    // The page pass must verify the replacement parses and keep the valid incumbent, matching
+    // the records pass; it must not return a parse-error result for the same Message-ID.
+    const page = await loadThreadPage(PATCH_ID, {
+      bodyMode: "headers", includeQuoted: false, includeDiff: false, offset: 0, limit: 10
+    });
+    expect(page.total_count).toBe(1);
+    const m = page.messages[0]!;
+    expect(m.message_id).toBe(PATCH_ID);
+    expect(m.parse_error).toBeUndefined();
+    expect(m.body_undecodable).toBe(false);
+    expect(m.mailing_list).toContain("b4-sent.feeds.kernel.org");
+    expect(m.mailing_list).not.toContain("mfd.lists");
+
+    const { records } = await loadThreadRecords(PATCH_ID);
+    expect(records).toHaveLength(1);
+    const r = records[0]!;
+    expect(r.message_id).toBe(PATCH_ID);
+    expect(r.body_undecodable).toBe(false);
+    expect(r.mailing_list).toContain("b4-sent.feeds.kernel.org");
   });
 });

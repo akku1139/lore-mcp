@@ -356,6 +356,29 @@ async function parseMessageBytes(index: number, bytes: Uint8Array, bodyLimit: nu
 }
 
 /**
+ * Decide whether a later duplicate delivery should supersede the kept copy. The incoming raw score
+ * must be strictly higher AND the copy must parse: a higher-score but malformed duplicate never
+ * evicts a valid incumbent, so the thread page and records paths keep the same Message-ID result
+ * instead of one returning a parse error and the other a valid message. Returns the verified
+ * replacement (raw bytes, parsed message and delivery score), or null when the incumbent stays
+ * (tie/lower score or an unparseable candidate).
+ */
+async function chooseBetterCopy(
+  incumbent: { index: number; score: number },
+  incomingBytes: Uint8Array,
+  bodyLimit: number
+): Promise<{ bytes: Uint8Array; parsed: ParsedLoreMessage; score: number } | null> {
+  const incomingScore = rawCopyScore(incomingBytes);
+  if (incomingScore <= incumbent.score) return null;
+  const parsed = await parseMessageBytes(incumbent.index, incomingBytes, bodyLimit);
+  // The list copy is malformed: keep the valid incumbent rather than swapping in a parse failure.
+  if (parsed.parse_error) return null;
+  const score = copyDeliveryScore(parsed);
+  if (score <= incumbent.score) return null;
+  return { bytes: incomingBytes, parsed, score };
+}
+
+/**
  * The List-Id of the B4 Relay's own submission archive ("B4 Relay Submissions
  * <b4-sent.feeds.kernel.org>"). That inbox records what the relay endpoint received; it is not the
  * discussion list the patch was posted to, so its List-Id must not be reported as the message's list
@@ -520,15 +543,16 @@ async function readThreadPass(
       const key = dedupeKey(message.bytes, message.index);
       const incumbent = copies.get(key);
       if (incumbent) {
-        // A later delivery of the same Message-ID. Prefer a list-delivered copy over the relay
-        // submission archive without changing the distinct index, order or page cursors.
-        const incomingScore = rawCopyScore(message.bytes);
-        if (incomingScore > incumbent.score) {
-          incumbent.score = incomingScore;
+        // A later delivery of the same Message-ID. The shared helper applies the strict score
+        // gate and parse verification, so a malformed high-score copy or a tie leaves the
+        // valid incumbent in place (same decision as the records pass).
+        const better = await chooseBetterCopy(incumbent, message.bytes, MAX_MESSAGE_BODY_CHARS);
+        if (better) {
+          incumbent.score = better.score;
           const pos = kept.findIndex((k) => k.key === key);
           if (pos >= 0) {
             const oldLen = kept[pos]!.bytes.byteLength;
-            const newLen = message.bytes.byteLength;
+            const newLen = better.bytes.byteLength;
             keptBytes += newLen - oldLen;
             if (keptBytes > MAX_PAGE_RAW_BYTES) {
               throw new LoreError(
@@ -536,7 +560,7 @@ async function readThreadPass(
                 { kind: "response_too_large" }
               );
             }
-            kept[pos] = { index: incumbent.index, key, bytes: message.bytes };
+            kept[pos] = { index: incumbent.index, key, bytes: better.bytes };
           }
         }
         continue;
@@ -617,18 +641,12 @@ async function readThreadRecords(messageId: string): Promise<ThreadRecord[]> {
       const key = dedupeKey(message.bytes, message.index);
       const incumbent = copies.get(key);
       if (incumbent) {
-        // Re-parse a duplicate only when it is strictly better (relay archive -> list delivery);
-        // identical list copies tie and keep the first, archive order.
-        if (rawCopyScore(message.bytes) > incumbent.score) {
-          const parsed = await parseMessageBytes(incumbent.index, message.bytes, MAX_MESSAGE_BODY_CHARS);
-          // Keep the valid incumbent rather than swapping in a message that failed to parse.
-          if (!parsed.parse_error) {
-            const newScore = copyDeliveryScore(parsed);
-            if (newScore > incumbent.score) {
-              records[incumbent.index] = recordOf(incumbent.index, parsed);
-              incumbent.score = newScore;
-            }
-          }
+        // Same strict-better, parse-verified decision as the page pass; a tie or an unparseable
+        // higher-score duplicate leaves the valid incumbent record untouched.
+        const better = await chooseBetterCopy(incumbent, message.bytes, MAX_MESSAGE_BODY_CHARS);
+        if (better) {
+          records[incumbent.index] = recordOf(incumbent.index, better.parsed);
+          incumbent.score = better.score;
         }
         continue;
       }
