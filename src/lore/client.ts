@@ -368,32 +368,70 @@ function hasHeaderName(message: ParsedLoreMessage, name: string): boolean {
   return message.headers.some((header) => header.name.toLowerCase() === wanted);
 }
 
-/**
- * A copy archived by the relay endpoint rather than delivered to a discussion list: the B4 Relay
- * submission feed, or a message carrying the relay's X-Endpoint-Received trail but no
- * X-Mailing-List (the list server adds X-Mailing-List only when it delivers the mail to a list).
- */
-function isRelayArchiveCopy(message: ParsedLoreMessage): boolean {
-  if (RELAY_FEED_LIST_RE.test(message.mailing_list ?? "")) return true;
-  return hasHeaderName(message, "x-endpoint-received") && !hasHeaderName(message, "x-mailing-list");
+/** Header-only delivery signals, shared by parsed messages and raw thread-stream copies. */
+interface DeliverySignals {
+  listId: string | null;
+  hasMailingListHeader: boolean;
+  hasEndpointReceived: boolean;
+  hasOriginalFrom: boolean;
+}
+
+function isRelayFeedListId(listId: string | null | undefined): boolean {
+  return !!listId && RELAY_FEED_LIST_RE.test(listId);
 }
 
 /**
- * Score one inbox copy of a message by how far it is the list-delivered representation
- * lore_get_message should report. The list-delivered copy carries X-Mailing-List, the real list
- * List-Id and, for a relayed mail, X-Original-From; the relay's own submission archive carries the
- * feed List-Id and none of the list headers. Copies that tie (a cross-post to several lists) keep
- * the first, archive order.
+ * The relay submission archive: the B4-sent feed, or an endpoint trail without list delivery.
+ * X-Mailing-List is added by the list server only when it actually delivers to a list.
  */
-function copyDeliveryScore(message: ParsedLoreMessage): number {
-  // The relay archive check reads several headers; evaluate once for both the list-id bonus and penalty.
-  const archive = isRelayArchiveCopy(message);
+function isRelayArchive(s: DeliverySignals): boolean {
+  return isRelayFeedListId(s.listId)
+    || (s.hasEndpointReceived && !s.hasMailingListHeader);
+}
+
+/**
+ * Score one inbox copy by how far it is the list-delivered representation lore_get_message and the
+ * thread tools should report. The list-delivered copy carries X-Mailing-List, the real list List-Id
+ * and, for a relayed mail, X-Original-From; the relay's own submission archive carries the feed
+ * List-Id and none of the list headers. Copies that tie (a cross-post to several lists) keep the
+ * first, archive order. Shared by /raw parsed copies and raw thread-stream dedupe.
+ */
+function scoreDelivery(s: DeliverySignals): number {
+  const archive = isRelayArchive(s);
   let score = 0;
-  if (hasHeaderName(message, "x-mailing-list")) score += 3;
-  if (message.mailing_list && !archive) score += 1;
-  if (message.original_from) score += 1;
+  if (s.hasMailingListHeader) score += 3;
+  if (s.listId && !archive) score += 1;
+  if (s.hasOriginalFrom) score += 1;
   if (archive) score -= 3;
   return score;
+}
+
+function copyDeliveryScore(message: ParsedLoreMessage): number {
+  return scoreDelivery({
+    listId: message.mailing_list,
+    hasMailingListHeader: hasHeaderName(message, "x-mailing-list"),
+    hasEndpointReceived: hasHeaderName(message, "x-endpoint-received"),
+    hasOriginalFrom: !!message.original_from,
+  });
+}
+
+/** Header scan bound for scoring a raw thread-stream copy without decoding its body. */
+const RAW_DELIVERY_HEADER_BYTES = 64 * 1024;
+
+/** Delivery score for a raw RFC5322 chunk (the mboxrd envelope is already split off). */
+function rawCopyScore(bytes: Uint8Array): number {
+  const head = new TextDecoder("utf-8", { fatal: false })
+    .decode(bytes.subarray(0, RAW_DELIVERY_HEADER_BYTES));
+  const end = head.search(/\r?\n\r?\n/);
+  const h = end >= 0 ? head.slice(0, end) : head;
+  const hasHeader = (name: string): boolean => new RegExp(`^${name}:`, "im").test(h);
+  const listId = /^list-id:\s*([^\r\n]*)/im.exec(h)?.[1]?.trim() ?? null;
+  return scoreDelivery({
+    listId,
+    hasMailingListHeader: hasHeader("x-mailing-list"),
+    hasEndpointReceived: hasHeader("x-endpoint-received"),
+    hasOriginalFrom: hasHeader("x-original-from"),
+  });
 }
 
 /**
@@ -470,16 +508,39 @@ async function readThreadPass(
   window: ThreadWindow
 ): Promise<{ total: number; kept: Array<{ index: number; bytes: Uint8Array }>; cover: string | null }> {
   const { stream, done } = await fetchThreadStream(messageId);
-  const kept: Array<{ index: number; bytes: Uint8Array }> = [];
-  const seen = new Set<string>();
+  const kept: Array<{ index: number; key: string; bytes: Uint8Array }> = [];
+  // Message-ID -> first-seen distinct index and best delivery score; duplicate inbox copies
+  // (B4 relay archive + list delivery) collapse to one message, keeping the list-delivered bytes.
+  const copies = new Map<string, { index: number; score: number }>();
   let total = 0;
   let keptBytes = 0;
   let cover: string | null = null;
   try {
     for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
       const key = dedupeKey(message.bytes, message.index);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const incumbent = copies.get(key);
+      if (incumbent) {
+        // A later delivery of the same Message-ID. Prefer a list-delivered copy over the relay
+        // submission archive without changing the distinct index, order or page cursors.
+        const incomingScore = rawCopyScore(message.bytes);
+        if (incomingScore > incumbent.score) {
+          incumbent.score = incomingScore;
+          const pos = kept.findIndex((k) => k.key === key);
+          if (pos >= 0) {
+            const oldLen = kept[pos]!.bytes.byteLength;
+            const newLen = message.bytes.byteLength;
+            keptBytes += newLen - oldLen;
+            if (keptBytes > MAX_PAGE_RAW_BYTES) {
+              throw new LoreError(
+                `lore thread: the requested page is larger than ${MAX_PAGE_RAW_BYTES} bytes; use a smaller limit`,
+                { kind: "response_too_large" }
+              );
+            }
+            kept[pos] = { index: incumbent.index, key, bytes: message.bytes };
+          }
+        }
+        continue;
+      }
       // The subject comes out of the header block, so the cover letter is found without parsing
       // every body: a thread rooted at a reply can be narrower than the one rooted at its cover.
       if (cover === null) {
@@ -493,6 +554,7 @@ async function readThreadPass(
       // Indices count distinct messages, so a page and a cursor never refer to a duplicate copy.
       const index = total;
       total += 1;
+      copies.set(key, { index, score: rawCopyScore(message.bytes) });
       if (index >= window.offset && index < window.offset + window.limit) {
         keptBytes += message.bytes.byteLength;
         if (keptBytes > MAX_PAGE_RAW_BYTES) {
@@ -501,7 +563,7 @@ async function readThreadPass(
             { kind: "response_too_large" }
           );
         }
-        kept.push({ index, bytes: message.bytes });
+        kept.push({ index, key, bytes: message.bytes });
       }
     }
   } finally {
@@ -547,15 +609,33 @@ export async function loadThreadPage(messageIdInput: string, request: ThreadRequ
 async function readThreadRecords(messageId: string): Promise<ThreadRecord[]> {
   const { stream, done } = await fetchThreadStream(messageId);
   const records: ThreadRecord[] = [];
-  const seen = new Set<string>();
+  // Message-ID -> first-seen index and best delivery score; duplicate inbox copies collapse to one
+  // record, keeping the list-delivered representation (B4 relay archive -> list copy).
+  const copies = new Map<string, { index: number; score: number }>();
   try {
     for await (const message of iterateMboxStream(stream, MAX_DECOMPRESSED_MBOX_BYTES)) {
       const key = dedupeKey(message.bytes, message.index);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const incumbent = copies.get(key);
+      if (incumbent) {
+        // Re-parse a duplicate only when it is strictly better (relay archive -> list delivery);
+        // identical list copies tie and keep the first, archive order.
+        if (rawCopyScore(message.bytes) > incumbent.score) {
+          const parsed = await parseMessageBytes(incumbent.index, message.bytes, MAX_MESSAGE_BODY_CHARS);
+          // Keep the valid incumbent rather than swapping in a message that failed to parse.
+          if (!parsed.parse_error) {
+            const newScore = copyDeliveryScore(parsed);
+            if (newScore > incumbent.score) {
+              records[incumbent.index] = recordOf(incumbent.index, parsed);
+              incumbent.score = newScore;
+            }
+          }
+        }
+        continue;
+      }
       // The same distinct-message indices the thread page uses, so both views agree.
       const index = records.length;
       const parsed = await parseMessageBytes(index, message.bytes, MAX_MESSAGE_BODY_CHARS);
+      copies.set(key, { index, score: copyDeliveryScore(parsed) });
       records.push(recordOf(index, parsed));
     }
   } finally {
