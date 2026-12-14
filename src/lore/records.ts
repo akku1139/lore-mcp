@@ -361,11 +361,6 @@ function withdrawalOf(clause: string): { scope?: "series" | "patch"; patches?: n
   return null;
 }
 
-/** A verdict that names this patch by number counts as being about it. */
-export function namesPatch(hit: VerdictHit, index: number | null): boolean {
-  return hit.patches !== undefined && index !== null && hit.patches.includes(index);
-}
-
 function hitsOf(lines: string[]): VerdictHit[] {
   const mask = diffMask(lines);
   const hits: VerdictHit[] = [];

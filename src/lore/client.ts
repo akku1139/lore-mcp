@@ -386,11 +386,13 @@ function isRelayArchiveCopy(message: ParsedLoreMessage): boolean {
  * the first, archive order.
  */
 function copyDeliveryScore(message: ParsedLoreMessage): number {
+  // The relay archive check reads several headers; evaluate once for both the list-id bonus and penalty.
+  const archive = isRelayArchiveCopy(message);
   let score = 0;
   if (hasHeaderName(message, "x-mailing-list")) score += 3;
-  if (message.mailing_list && !isRelayArchiveCopy(message)) score += 1;
+  if (message.mailing_list && !archive) score += 1;
   if (message.original_from) score += 1;
-  if (isRelayArchiveCopy(message)) score -= 3;
+  if (archive) score -= 3;
   return score;
 }
 
