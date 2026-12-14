@@ -248,7 +248,9 @@ function proseMentionedPatches(lines: string[]): { indexes: number[]; total: num
     for (const n of found.indexes) indexes.add(n);
     if (total === null && found.total !== null) total = found.total;
   }
-  return { indexes: [...indexes], total };
+  // Ascending, not prose appearance order: the output contract must not depend on how a mail phrases
+  // its list. The Set above is only a union of the per-line parser matches.
+  return { indexes: [...indexes].sort((a, b) => a - b), total };
 }
 
 /** First non-empty author line of a message without a structured findings report (an aggregate mail). */
@@ -367,11 +369,14 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       ) {
         const ownReport = reply.review_report;
         const senderEmail = (reply.author_email || reply.from_email || "").toLowerCase();
-        // An aggregate summary may carry no severity report of its own (the bot posts findings as
-        // separate patch replies). Accept it when it is itself a structured review, or when the same
-        // reviewer identity is corroborated by a structured per-patch review in this series.
-        const corroborated = ownReport !== null || corroboratedReviewers.has(senderEmail);
-        if (corroborated) {
+        // A structured review is always accepted. A report-less series message is the reviewer's
+        // aggregate summary only when the same identity is corroborated by a per-patch review AND it
+        // is not an ordinary Q&A turn: sender identity alone also matches the reviewer's normal cover
+        // questions, which must stay thread text rather than be promoted to an AI series review.
+        const conversationalQuestion = ownReport === null && reply.questions.length > 0;
+        const acceptAsReview = ownReport !== null
+          || (corroboratedReviewers.has(senderEmail) && !conversationalQuestion);
+        if (acceptAsReview) {
           seriesReviewReplies.set(reply.message_id ?? `#${reply.index}`, { reply, report: ownReport });
         }
       }

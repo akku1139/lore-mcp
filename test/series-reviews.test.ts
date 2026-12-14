@@ -52,7 +52,7 @@ describe("series-wide AI reviews", () => {
     expect(review.value).toContain("3 findings");
     expect(review.severities).toEqual({ critical: 0, high: 0, medium: 1, low: 2 });
     // The numbers the report names are kept as references, in archive order-independent form.
-    expect([...review.mentioned_patches].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+    expect(review.mentioned_patches).toEqual([1, 2, 3, 4, 5]);
 
     // The summary is series-level: it is never copied into any patch's own reviews.
     for (const p of result.patches) expect(p.reviews).toEqual([]);
@@ -156,7 +156,7 @@ describe("series-wide AI reviews", () => {
     expect(s.value).toContain("finished reviewing");
     expect(s.severities).toBeUndefined();   // aggregate carries no severity report
     expect(s.patch_total).toBeUndefined();  // no explicit N/M denominator in the prose
-    expect([...s.mentioned_patches].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+    expect(s.mentioned_patches).toEqual([1, 2, 3, 4, 5]);
 
     // Direct findings remain on patches 2/4/5; the summary does not review 1/3 or move series states.
     expect(result.patches.find((p) => p.index === 2)!.reviews).toHaveLength(1);
@@ -180,5 +180,29 @@ describe("series-wide AI reviews", () => {
     const result = patchStatusResult(records, "p1@x");
     expect(result.series_reviews).toEqual([]);
     for (const p of result.patches) expect(p.reviews).toEqual([]);
+  });
+
+  it("does not promote a corroborated reviewer's ordinary cover question to a series review", () => {
+    const cover = msg("c@x", "[PATCH 0/2] clk: alpha", "cover");
+    const p1 = msg("p1@x", "[PATCH 1/2] clk: alpha one", "one", "c@x", "<c@x>");
+    const p2 = msg("p2@x", "[PATCH 2/2] clk: alpha two", "two", "c@x", "<c@x>");
+    const bot: [string, string] = ["Sashiko", "sashiko-bot@kernel.org"];
+    // A structured per-patch review establishes the reviewer identity for this series.
+    const review = msg("rv@x", "Re: [PATCH 2/2] clk: alpha two",
+      "- [Medium] clk: parent clock ungated before enable\n", "p2@x", "<p2@x>", bot);
+    // Same sender, later, ordinary discussion on the cover: no findings report, just a question.
+    const question = msg("q@x", "Re: [PATCH 0/2] clk: alpha",
+      "Why does this series need the parent clock ungated in probe?\n", "c@x", "<c@x>", bot);
+    const records = [cover, p1, p2, review, question].map((m, i) => recordOf(i, m));
+    const result = patchStatusResult(records, "p1@x");
+
+    // The direct review stays on patch 2 ...
+    expect(result.patches.find((p) => p.index === 2)!.reviews).toHaveLength(1);
+    // ... but the ordinary cover question is not turned into an AI series review.
+    expect(result.series_reviews).toEqual([]);
+    for (const p of result.patches) {
+      if (p.index === 2) continue;
+      expect(p.reviews).toEqual([]);
+    }
   });
 });
