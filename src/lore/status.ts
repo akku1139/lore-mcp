@@ -74,6 +74,8 @@ export interface SeriesReview {
   name: string;
   value: string;
   severities?: { critical: number; high: number; medium: number; low: number };
+  /** True for a zero-finding whole-series completion; recorded as history, not an open state. */
+  clean?: boolean;
   mentioned_patches: number[];
   patch_total?: number | null;
 }
@@ -535,7 +537,9 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
   const series_reviews: SeriesReview[] = [...seriesReviewReplies.values()].map(({ reply: r, report }) => {
     // Prose references ("Patches 1 and 3", "Patch 2") for display; never attribution or state input.
     const mentioned = proseMentionedPatches(r.own_lines);
-    const value = report ? aiReviewValue(report) : headlineOf(r.own_lines);
+    const value = report?.clean
+      ? "no issues found"
+      : report ? aiReviewValue(report) : headlineOf(r.own_lines);
     const entry: SeriesReview = {
       kind: "ai_review",
       message_id: r.message_id,
@@ -545,7 +549,8 @@ export function patchStatusesOf(records: ThreadRecord[], series: SeriesResult): 
       value,
       mentioned_patches: mentioned.indexes,
       ...(mentioned.total !== null ? { patch_total: mentioned.total } : {}),
-      ...(report?.severities ? { severities: report.severities } : {})
+      ...(report?.severities ? { severities: report.severities } : {}),
+      ...(report?.clean ? { clean: true } : {})
     };
     return entry;
   });

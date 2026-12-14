@@ -62,6 +62,31 @@ describe("series-wide AI reviews", () => {
     expect(result.patches.map((p) => p.state)).toEqual(["posted", "posted", "posted", "posted", "posted"]);
   });
 
+  it("marks a whole-series zero-finding completion as a clean series review", () => {
+    const { cover, patches } = series5();
+    const bot: [string, string] = ["Sashiko", "sashiko-bot@kernel.org"];
+    const done = msg("done@x", `Re: ${COVER}`,
+      "Sashiko has reviewed this 5-patch series and found no issues.", "c@x", "<c@x>", bot);
+    const records = [cover, ...patches, done].map((m, i) => recordOf(i, m));
+    const result = patchStatusResult(records, "p1@x");
+
+    expect(result.series_reviews).toHaveLength(1);
+    const review = result.series_reviews[0]!;
+    expect(review).toMatchObject({
+      kind: "ai_review",
+      message_id: "done@x",
+      from: "sashiko-bot@kernel.org",
+      name: "Sashiko",
+      clean: true,
+      value: "no issues found",
+      severities: { critical: 0, high: 0, medium: 0, low: 0 }
+    });
+    // A clean series summary is not a per-patch review, verdict evidence, or an open state.
+    for (const p of result.patches) expect(p.reviews).toEqual([]);
+    expect(result.series_evidence).toEqual([]);
+    expect(result.series_states).toEqual([]);
+  });
+
   it("dedupes the same report seen for every patch (and a repeated copy) to one entry", () => {
     const { cover, patches } = series5();
     const summary = msg("sashiko@x", `Re: ${COVER}`, seriesSummaryBody, "c@x", "<c@x>");
